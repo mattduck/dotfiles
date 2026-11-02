@@ -51,10 +51,13 @@ fi
 # will get picked up for the first time.
 export BAT_THEME="ansimatt"
 export BAT_STYLE=grid,header,changes
+# Not in Claude Code's shells (CLAUDECODE=1), where agents expect plain cat.
 if [ $(command -v bat) ]; then
     export MANPAGER="sh -c 'col -bx | bat -l man -p'"
-    alias cat='bat'
-    alias batg='BAT_STYLE=grid,header,changes,numbers batgrep -p'
+    if [ -z "${CLAUDECODE:-}" ]; then
+        alias cat='bat'
+        alias batg='BAT_STYLE=grid,header,changes,numbers batgrep -p'
+    fi
 fi
 
 # jq colors matched to diffyduck theme:
@@ -65,8 +68,9 @@ export JQ_COLORS="1;33:1;33:1;33:1;33:0;90:1;39:1;39:0;96"
 # Ripgrep configuration
 #export RIPGREP_CONFIG_PATH="$HOME/.config/ripgrep/config"
 
-# Use eza instead of ls if installed
-if [ $(command -v eza) ]; then
+# Use eza instead of ls if installed, but not in Claude Code's shells
+# (CLAUDECODE=1), where agents expect plain ls flags.
+if [ $(command -v eza) ] && [ -z "${CLAUDECODE:-}" ]; then
     alias ls="eza"
     alias l="eza -l"
     alias ll="eza -l -a"
