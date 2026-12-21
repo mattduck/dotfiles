@@ -1,0 +1,354 @@
+"""Run the public commands in disposable homes, never against the active checkout."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+def write(path, text="default"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+class Home(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.home = self.base / "home/example"
+        self.home.mkdir(parents=True)
+        self.repo = self.home / "src/config"
+        self.local = self.home / ".dotfiles-local"
+        self.state = self.home / ".local/state/dotfiles"
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": os.environ["PATH"],
+            "DOTFILES": str(self.repo),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_STATE_HOME": str(self.home / ".local/state"),
+            "TMPDIR": str(self.base),
+        }
+        (self.repo / "bin").mkdir(parents=True)
+        for name in (
+            "dotfiles.py",
+            ",dotfiles-install",
+            ",dotfiles-add",
+            ",dotfiles-combine",
+        ):
+            shutil.copy2(
+                Path(__file__).resolve().parents[1] / "bin" / name, self.repo / "bin"
+            )
+        write(self.repo / "vim/vimrc.symlink")
+        write(self.repo / "vim/vim.symlink/inner.symlink")
+        write(self.repo / "emacs.2023.symlink/init.el")
+        write(self.repo / "emacs.d.symlink/init.el")
+        write(self.repo / "claude.symlink/settings.json")
+        write(self.repo / "codex.symlink/config.toml")
+        self.config = self.repo / "config.symlink"
+        write(self.config / "pep8")
+        (self.config / "flake8").symlink_to("pep8")
+        for folder in ("one", "two"):
+            write(self.config / folder / "config").chmod(0o750)
+        for name in ("md-commit", "md-squash"):
+            write(self.repo / "agents/skills" / name / "SKILL.md")
+            (self.repo / "claude.symlink/skills").mkdir(exist_ok=True)
+            (self.repo / "claude.symlink/skills" / name).symlink_to(
+                "../../agents/skills/" + name
+            )
+        self.git("init", "-q")
+        self.git("add", ".")
+        write(self.repo / ".gitignore", "config.symlink/*\n")
+        self.git("add", ".gitignore")
+        self.commit()
+        self.live = self.home / ".config"
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", self.repo, *args], env=self.env
+        ).decode()
+
+    def commit(self):
+        self.git(
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        )
+
+    def command(self, *args, tool="install", fails=False):
+        result = subprocess.run(
+            [self.repo / "bin" / (",dotfiles-" + tool), *args],
+            cwd=self.home,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(bool(result.returncode), fails, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def inject(self, code):
+        write(self.base / "sitecustomize.py", "import os, pathlib\n" + code)
+        self.env["PYTHONPATH"] = str(self.base)
+
+    def test_fresh_priority_and_prune(self):
+        self.command("--check", fails=True)
+        self.assertFalse(self.state.exists())
+        self.command()
+        self.assertFalse((self.home / ".inner").exists())
+        self.assertEqual(
+            (self.home / ".emacs.d").resolve(), self.repo / "emacs.2023.symlink"
+        )
+        for root in (".claude", ".codex", ".config", ".agents/skills"):
+            self.assertFalse((self.home / root).is_symlink())
+        for name in ("md-commit", "md-squash"):
+            for root in (".claude", ".agents"):
+                self.assertEqual(
+                    (self.home / root / "skills" / name).resolve(),
+                    self.repo / "agents/skills" / name,
+                )
+        journal = (self.state / "journal.json").stat()
+        self.command("--check")
+        self.command()
+        self.assertEqual(journal.st_ino, (self.state / "journal.json").stat().st_ino)
+        first = write(self.local / "2-test/.vimrc")
+        last = write(self.local / "10-other/.vimrc")
+        extra = write(self.local / "2-test/.extra")
+        for expected in (last, first, self.repo / "vim/vimrc.symlink"):
+            self.command()
+            self.assertEqual((self.home / ".vimrc").resolve(), expected)
+            if expected != self.repo / "vim/vimrc.symlink":
+                expected.unlink()
+        extra.unlink()
+        self.command()
+        self.assertFalse((self.home / ".extra").is_symlink())
+        write(self.local / "2-test/.vim/nested")
+        self.command(fails=True)
+        self.assertFalse((self.repo / "vim/vim.symlink/nested").exists())
+        shutil.rmtree(self.local / "2-test/.vim")
+        (self.local / "02-duplicate").mkdir()
+        self.command(fails=True)
+
+    def test_mixed_migration_and_rollback(self):
+        for name in ("config", "claude", "codex"):
+            (self.home / ("." + name)).symlink_to(self.repo / (name + ".symlink"))
+        write(self.repo / "claude.symlink/CLAUDE.md", "private")
+        write(self.repo / "claude.symlink/skills/.trash/z")
+        write(self.repo / "claude.symlink/skills/synced/z")
+        write(self.config / "one/private", "machine")
+        (self.config / ".empty").mkdir()
+        (self.config / "outside").symlink_to("../vim/vimrc.symlink")
+        (self.config / "AppSupport").symlink_to(self.home / "Library")
+        override = write(self.local / "90-local/.config/pep8", "private")
+        self.command()
+        self.assertEqual((self.live / "flake8").readlink(), Path("pep8"))
+        self.assertEqual((self.live / "flake8").resolve(), override)
+        self.assertEqual(
+            (self.live / "outside").resolve(), self.repo / "vim/vimrc.symlink"
+        )
+        self.assertEqual((self.live / "AppSupport").readlink(), self.home / "Library")
+        self.assertEqual((self.live / "one/private").read_text(), "machine")
+        self.assertTrue((self.live / ".empty").is_dir())
+        self.assertEqual((self.live / "two/config").stat().st_mode & 0o777, 0o750)
+        self.assertEqual((self.home / ".claude/CLAUDE.md").read_text(), "private\n")
+        self.assertTrue((self.home / ".claude/skills/.trash/z").exists())
+        write(self.live / "later")
+        self.assertFalse((self.config / "later").exists())
+        override.unlink()
+        self.command()
+        self.command("--check")
+        self.live.rename(self.home / "saved")
+        self.live.symlink_to(self.config)
+        self.assertEqual((self.live / "one/private").read_text(), "machine")
+        self.assertTrue((self.home / "saved/later").exists())
+
+    def test_backup_failure_and_rename(self):
+        for folder in ("one", "two"):
+            write(self.live / folder / "config", "original").chmod(0o640)
+        self.inject("""rename = os.replace
+def fail(src, dst):
+    if str(dst).endswith('/two/config'): raise OSError('injected')
+    rename(src, dst)
+os.replace = fail
+""")
+        self.assertIn("injected", self.command(fails=True))
+        self.assertEqual((self.live / "two/config").read_text(), "original")
+        del self.env["PYTHONPATH"]
+        self.command()
+        files = list((self.home / "dotfiles_backup").glob("*/.config/*/config"))
+        self.assertEqual(len(files), 2)
+        for path in files:
+            self.assertEqual(path.read_text(), "original")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        write(self.live / "temp", "local").replace(self.live / "one/config")
+        self.command("--check", fails=True)
+        self.command(fails=True)
+        self.assertEqual((self.live / "one/config").read_text(), "local")
+        self.assertEqual((self.config / "one/config").read_text(), "default")
+        write(self.home / ".dotfiles-skip", ".config/one/config\n")
+        self.command()
+        self.command("--check")
+
+    def test_interrupted_switch_and_backup(self):
+        self.live.symlink_to(self.config)
+        write(self.home / ".vimrc", "before")
+        self.inject("""rename = pathlib.Path.rename
+def crash(self, dst):
+    if self.name.startswith('.dotfiles-stage'): os._exit(77)
+    return rename(self, dst)
+pathlib.Path.rename = crash
+""")
+        self.command(fails=True)
+        self.assertFalse(self.live.exists())
+        self.command("--check", fails=True)
+        self.assertFalse(self.live.exists())
+        self.inject("""rename = pathlib.Path.rename
+def crash(self, dst):
+    result = rename(self, dst)
+    if self.name == '.vimrc': os._exit(77)
+    return result
+pathlib.Path.rename = crash
+""")
+        self.command(fails=True)
+        self.assertFalse((self.home / ".vimrc").exists())
+        del self.env["PYTHONPATH"]
+        self.command()
+        self.command("--check")
+        self.assertEqual(
+            [p.read_text() for p in (self.home / "dotfiles_backup").glob("*/.vimrc")],
+            ["before"],
+        )
+
+    def test_skills_and_documents(self):
+        self.live.symlink_to(self.config)
+        inputs = self.local / "20-example/agents"
+        write(inputs / "instructions.md", "shared")
+        write(inputs / "claude.md", "only here")
+        original = write(inputs / "skills/sample/SKILL.md")
+        variant = write(inputs / "skills-codex/sample/SKILL.md")
+        self.assertIn("STALE", self.command())
+        self.assertEqual(
+            (self.home / ".claude/skills/sample").resolve(), original.parent
+        )
+        self.assertEqual(
+            (self.home / ".agents/skills/sample").resolve(), variant.parent
+        )
+        doc = self.home / ".claude/CLAUDE.md"
+        self.assertEqual(doc.read_text(), "shared\n\nonly here\n")
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_text(), "shared\n")
+        other = write(self.local / "30-later/agents/skills/sample/SKILL.md")
+        write(inputs / "instructions.md", "new")
+        self.command("--check", tool="combine", fails=True)
+        self.command(tool="combine")
+        self.assertEqual(doc.read_text(), "new\n\nonly here\n")
+        self.assertEqual(
+            (self.home / ".agents/skills/sample").resolve(), variant.parent
+        )
+        self.command()
+        self.assertEqual((self.home / ".agents/skills/sample").resolve(), other.parent)
+        write(doc, "manual")
+        self.command(fails=True)
+        self.command(tool="combine", fails=True)
+        self.assertEqual(doc.read_text(), "manual")
+        write(doc, "new\n\nonly here\n")
+        shutil.rmtree(self.local)
+        self.command()
+        self.assertFalse(doc.is_symlink())
+        self.assertFalse((self.state / "agents/CLAUDE.md").exists())
+        self.assertFalse((self.home / ".agents/skills/sample").is_symlink())
+
+    def test_publication_failure_and_managed_file_drift(self):
+        fragment = write(self.local / "20-example/agents/instructions.md", "first")
+        self.command()
+        write(fragment, "second")
+        self.inject("""replace = os.replace
+def fail(src, dst):
+    if str(dst).endswith('/agents/AGENTS.md'): raise OSError('injected')
+    return replace(src, dst)
+os.replace = fail
+""")
+        self.assertIn("injected", self.command(tool="combine", fails=True))
+        for doc in (".claude/CLAUDE.md", ".codex/AGENTS.md"):
+            self.assertEqual((self.home / doc).read_text(), "first\n")
+        del self.env["PYTHONPATH"]
+        self.command(tool="combine")
+        self.command("--check")
+        (self.config / "one/config").unlink()
+        self.command(fails=True)
+        self.assertTrue((self.live / "one/config").is_symlink())
+
+    def test_conflicts_before_write(self):
+        (self.home / ".local").symlink_to(self.repo)
+        self.command(fails=True)
+        (self.home / ".local").unlink()
+        self.live.symlink_to(self.repo)
+        self.command(fails=True)
+        self.live.unlink()
+        self.live.mkdir()
+        (self.live / "one").symlink_to(self.repo)
+        self.command(fails=True)
+        (self.live / "one").unlink()
+        (self.live / "pep8").symlink_to(self.repo)
+        self.command(fails=True)
+        (self.live / "pep8").unlink()
+        inputs = self.local / "30-example/agents"
+        inputs.mkdir(parents=True)
+        (inputs / "skills").symlink_to(self.base / "missing")
+        self.command(fails=True)
+        (inputs / "skills").unlink()
+        write(inputs / "skills-codex/orphan/SKILL.md")
+        self.command(fails=True)
+        self.assertFalse(self.state.exists())
+
+    def test_adopt_rollback_and_clone(self):
+        self.command()
+        first = write(self.live / "new/first", "user")
+        first.chmod(0o750)
+        second = write(self.home / ".example")
+        write(self.live / "new/ignored")
+        write(self.repo / "unrelated")
+        self.git("add", "unrelated")
+        self.command("--dry-run", first, tool="add")
+        self.command(first, self.live, tool="add", fails=True)
+        self.assertFalse((self.config / "new/first").exists())
+        self.inject("""rename = os.replace
+def fail(src, dst):
+    if str(dst).endswith('/.example'): raise OSError('injected')
+    rename(src, dst)
+os.replace = fail
+""")
+        self.assertIn("injected", self.command(first, second, tool="add", fails=True))
+        self.assertFalse(first.is_symlink())
+        self.assertEqual(first.read_text(), "user")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "unrelated\n")
+        del self.env["PYTHONPATH"]
+        self.command(first, second, tool="add")
+        self.assertEqual(first.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(
+            self.git("diff", "--cached", "--name-only").splitlines(),
+            ["config.symlink/new/first", "example.symlink", "unrelated"],
+        )
+        self.command("--check")
+        self.commit()
+        clone = self.base / "newclone"
+        self.git("clone", "-q", self.repo, clone)
+        newhome = self.base / "Users/other"
+        newhome.mkdir(parents=True)
+        self.repo = clone
+        self.home = newhome
+        self.env.update(HOME=str(newhome), DOTFILES=str(clone))
+        self.command()
+        self.assertEqual((newhome / ".config/new/first").read_text(), "user")
+        self.assertFalse((newhome / ".config/new/ignored").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

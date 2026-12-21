@@ -21,9 +21,11 @@ at https://www.mattduck.com.
    $ git submodule update --init --recursive
    #+END_SRC
 
-2. Do a one-off run of ~bin/,dotfiles-install~. This creates symlinks from
-   ~~/.FILENAME~ to ~$DOTFILES/FILENAME.symlink~. Any existing files or
-   directories are backed up to ~~/dotfiles_backup/$(date)~.
+2. With Python 3.10+ and Git installed, stop applications writing to the
+   affected directories. Run ~bin/,dotfiles-install --check~ to preview,
+   then ~bin/,dotfiles-install~. A nonzero check means changes are pending
+   or something needs attention. See [[file:installation.md][installation and recovery]] before
+   upgrading an existing home. The script uses ~$DOTFILES~ when set.
 
 3. Source ~activate.sh~ in your bashrc. This script will:
 

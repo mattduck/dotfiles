@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""dotfiles registration protocol 1"""
+import sys
+
+sys.dont_write_bytecode = True
+from dotfiles import main  # noqa: E402
+
+sys.exit(main())
