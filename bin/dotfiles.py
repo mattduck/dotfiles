@@ -222,6 +222,12 @@ class Sources:
             for dest, path in defaults() if source == REPO else leaves(source, source):
                 self.offer(seen, dest, path)
             self.agents(source / "agents", seen)
+            if source in (REPO, LOCAL / "00-preserved"):
+                # A newly preserved fragment follows defaults and any shared
+                # priority-zero instructions, just as on subsequent runs.
+                self.preserve_at = {
+                    dest: len(parts) for dest, parts in self.fragments.items()
+                }
         for dest in self.targets:
             require(
                 not self.targets.keys() & set(dest.parents),
@@ -584,9 +590,11 @@ class Install:
                                 "Priority 0 already in use",
                             )
                             self.preserve[local] = old
-                            sources.fragments[dest].insert(
-                                0, old.read_text().strip("\n")
-                            )
+                            text = old.read_text()
+                            if text.strip():
+                                sources.fragments[dest].insert(
+                                    sources.preserve_at[dest], text.strip("\n")
+                                )
             elif not live.exists():
                 self.roots.append(root)
                 print(f"Create {live}")

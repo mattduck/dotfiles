@@ -1,5 +1,6 @@
 """Run the public commands in disposable homes, never against the active checkout."""
 
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -136,6 +137,44 @@ class Home(unittest.TestCase):
         shutil.rmtree(self.local / "2-test/.vim")
         (self.local / "02-duplicate").mkdir()
         self.command(fails=True)
+
+    def test_preserved_order_and_conflicts(self):
+        root = self.home / ".claude"
+        root.symlink_to(self.repo / "claude.symlink")
+        write(root / "CLAUDE.md", "active")
+        write(self.repo / "agents/instructions.md", "default")
+        write(self.local / "20-example/agents/claude.md", "later")
+        other = self.local / "0-other"
+        other.mkdir()
+        self.assertIn("Priority 0 already in use", self.command(fails=True))
+        other.rmdir()
+        conflict = write(self.local / "00-preserved/agents/claude.md", "different")
+        self.assertIn("Conflict at", self.command(fails=True))
+        self.assertTrue(root.is_symlink())
+        self.assertEqual(conflict.read_text(), "different")
+        conflict.unlink()
+        self.command()
+        self.assertEqual(
+            (root / "CLAUDE.md").read_text(), "default\n\nactive\n\nlater\n"
+        )
+        self.command("--check")
+        self.command("--check", tool="combine")
+
+    def test_lock_and_legacy_import(self):
+        lock = os.open(self.home, os.O_RDONLY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.command(fails=True)
+            self.assertFalse(self.live.exists())
+        finally:
+            os.close(lock)
+        inputs = self.local / "30-example/agents"
+        write(inputs / "legacy.json", '{"import":"@shared"}')
+        fragment = write(inputs / "claude.md", "@wrong\nlocal")
+        self.assertIn("Unexpected import", self.command(fails=True))
+        write(fragment, "@shared\nlocal")
+        self.command()
+        self.assertEqual((self.home / ".claude/CLAUDE.md").read_text(), "local\n")
 
     def test_mixed_migration_and_rollback(self):
         for name in ("config", "claude", "codex"):
@@ -307,6 +346,10 @@ os.replace = fail
         write(inputs / "skills-codex/orphan/SKILL.md")
         self.command(fails=True)
         self.assertFalse(self.state.exists())
+
+        self.assertEqual(list(self.live.iterdir()), [])
+        for path in (".claude", ".codex", ".agents", "dotfiles_backup"):
+            self.assertFalse(os.path.lexists(self.home / path))
 
     def test_adopt_rollback_and_clone(self):
         self.command()
