@@ -229,18 +229,19 @@ a list like '(normal insert)'."
   ;; In the following example, we use class names for all windows expect for
   ;; Java applications and GIMP.
 
-  ;; TODO use :hooks to set these instead?
-  (add-hook 'exwm-update-class-hook
-            (lambda ()
-              (unless (or (string-prefix-p "sun-awt-X11-" exwm-instance-name)
-                          (string= "gimp" exwm-instance-name))
-                (exwm-workspace-rename-buffer exwm-class-name))))
-  (add-hook 'exwm-update-title-hook
-            (lambda ()
-              (when (or (not exwm-instance-name)
-                        (string-prefix-p "sun-awt-X11-" exwm-instance-name)
-                        (string= "gimp" exwm-instance-name))
-                (exwm-workspace-rename-buffer exwm-title))))
+  (defun md/exwm-rename-buffer-by-class ()
+    (unless (or (string-prefix-p "sun-awt-X11-" exwm-instance-name)
+                (string= "gimp" exwm-instance-name))
+      (exwm-workspace-rename-buffer exwm-class-name)))
+
+  (defun md/exwm-rename-buffer-by-title ()
+    (when (or (not exwm-instance-name)
+              (string-prefix-p "sun-awt-X11-" exwm-instance-name)
+              (string= "gimp" exwm-instance-name))
+      (exwm-workspace-rename-buffer exwm-title)))
+
+  :hook ((exwm-update-class . md/exwm-rename-buffer-by-class)
+         (exwm-update-title . md/exwm-rename-buffer-by-title))
 
   :custom
   (exwm-show-all-buffers t)
@@ -290,8 +291,6 @@ a list like '(normal insert)'."
   (exwm-randr-enable))
 
 (use-package emacs
-  :after (s)
-
   ;; `:custom' is applied before `:init', and `initial-buffer-choice' needs this.
   :preface
   (defconst md/scratch-file-org "~/.emacs-scratch.org")
@@ -920,14 +919,12 @@ over any existing rules with the same match pattern."
   :config (global-undo-tree-mode 1))
 
 (use-package key-chord
-  :functions key-chord-mode
   :custom
-  (key-chord-two-keys-delay 0.4 "Set key delay"))
+  (key-chord-two-keys-delay 0.4 "Set key delay")
+  :config
+  (key-chord-mode 1))
 
-(use-package use-package-chords
-  :after (key-chord)
-  :config (key-chord-mode 1)
-  :demand t)
+(use-package use-package-chords)
 
 (use-package evil
   :demand t
@@ -943,64 +940,6 @@ over any existing rules with the same match pattern."
         (call-interactively 'md/org-goto-ticket-at-point)
       (call-interactively 'evil-goto-definition)))
 
-  :md/bind ( ;; Like my vimrc, remap  ; to : and , to ;
-            (:map (evil-motion-state-map)
-                  (";" . evil-ex)
-                  ("," . evil-repeat-find-char))
-            ;; Like in the terminal. Mainly useful in minibuffer
-            (:map (evil-insert-state-map)
-                  ;; Use this instead of the default evil-complete-next, as
-                  ;; completion-at-point integrates with consult etc. by default.
-                  ("C-n" . completion-at-point)
-                  ;; Emacs movement
-                  ("C-a" . move-beginning-of-line)
-                  ("C-e" . move-end-of-line))
-            (:map (evil-visual-state-map)
-                  ("SPC" . md/leader-map)
-                  ("H" . move-beginning-of-line)
-                  ("L" . move-end-of-line))
-            ;; Various common bindings I use
-            (:map (evil-normal-state-map)
-                  ("H" . move-beginning-of-line)
-                  ("L" . move-beginning-of-line)
-                  ("(" . evil-previous-open-paren)
-                  (")" . evil-next-close-paren)
-                  ("j" . evil-next-visual-line)  ; equivalent of mapping to gj/gk
-                  ("k" . evil-previous-visual-line)
-                  ("M-j" . md/move-line-down)
-                  ("M-k" . md/move-line-up)
-                  ("M-h" . evil-shift-left-line)
-                  ("M-l" . evil-shift-right-line)
-                  ("C-l" . evil-jump-forward) ;; See setting below - we use this instead of vim's default C-i
-                  ("gd" . md/goto-definition-dwim)
-                  ("gD" . xref-find-references)  ;; Like the opposite to gd, which goes to definition
-                  ("SPC" . md/leader-map))
-            (:map (md/leader-map)
-                  ("q" . md/evil-fill)
-                  ("Q" . md/evil-unfill)
-                  ("cc" . comment-or-uncomment-region)
-                  ("y" . md/project-copy-visited-file-path))
-            ;; The *Warnings* buffer loads in normal mode, and I want to be able to quit
-            ;; it easily
-            (:map (special-mode-map . normal)
-                  ("q" . quit-window))
-            ;; Help bindings
-            (:map (help-mode-map . normal)
-                  ("q" . quit-window)
-                  ("C-i" . help-go-forward)
-                  ("C-o" . help-go-back)
-                  ("<RET>" . help-follow-symbol)))
-
-  :chords
-  (:map evil-insert-state-map
-        ;; Easy way to leave normal state
-        ("jj" . md/normal-state-and-save)
-        ("jk" . evil-normal-state)
-        :map evil-replace-state-map
-        ("jj" . md/normal-state-and-save)
-        ("jk" . evil-normal-state))
-
-  :init
   (defun md/normal-state-and-save ()
     "I bind this to jj and use it to exit insert-state and save."
     (interactive)
@@ -1050,6 +989,64 @@ over any existing rules with the same match pattern."
       (forward-line -1)
       (evil-goto-column col)))
 
+  :md/bind ( ;; Like my vimrc, remap  ; to : and , to ;
+            (:map (evil-motion-state-map)
+                  (";" . evil-ex)
+                  ("," . evil-repeat-find-char))
+            ;; Like in the terminal. Mainly useful in minibuffer
+            (:map (evil-insert-state-map)
+                  ;; Use this instead of the default evil-complete-next, as
+                  ;; completion-at-point integrates with consult etc. by default.
+                  ("C-n" . completion-at-point)
+                  ;; Emacs movement
+                  ("C-a" . move-beginning-of-line)
+                  ("C-e" . move-end-of-line))
+            (:map (evil-visual-state-map)
+                  ("SPC" . md/leader-map)
+                  ("H" . move-beginning-of-line)
+                  ("L" . move-end-of-line))
+            ;; Various common bindings I use
+            (:map (evil-normal-state-map)
+                  ("H" . move-beginning-of-line)
+                  ("L" . move-end-of-line)
+                  ("(" . evil-previous-open-paren)
+                  (")" . evil-next-close-paren)
+                  ("j" . evil-next-visual-line)  ; equivalent of mapping to gj/gk
+                  ("k" . evil-previous-visual-line)
+                  ("M-j" . md/move-line-down)
+                  ("M-k" . md/move-line-up)
+                  ("M-h" . evil-shift-left-line)
+                  ("M-l" . evil-shift-right-line)
+                  ("C-l" . evil-jump-forward) ;; See setting below - we use this instead of vim's default C-i
+                  ("gd" . md/goto-definition-dwim)
+                  ("gD" . xref-find-references)  ;; Like the opposite to gd, which goes to definition
+                  ("SPC" . md/leader-map))
+            (:map (md/leader-map)
+                  ("q" . md/evil-fill)
+                  ("Q" . md/evil-unfill)
+                  ("cc" . comment-or-uncomment-region)
+                  ("y" . md/project-copy-visited-file-path))
+            ;; The *Warnings* buffer loads in normal mode, and I want to be able to quit
+            ;; it easily
+            (:map (special-mode-map . normal)
+                  ("q" . quit-window))
+            ;; Help bindings
+            (:map (help-mode-map . normal)
+                  ("q" . quit-window)
+                  ("C-i" . help-go-forward)
+                  ("C-o" . help-go-back)
+                  ("<RET>" . help-follow-symbol)))
+
+  :chords
+  (:map evil-insert-state-map
+        ;; Easy way to leave normal state
+        ("jj" . md/normal-state-and-save)
+        ("jk" . evil-normal-state)
+        :map evil-replace-state-map
+        ("jj" . md/normal-state-and-save)
+        ("jk" . evil-normal-state))
+
+  :init
   ;; Don't jump forward using C-i - we want to insert a TAB instead. This also
   ;; fixes issue where enabling evil prevents TAB from cycling headings in org-mode.
   ;; Seems like this has to be set before loading evil.
@@ -1085,7 +1082,6 @@ over any existing rules with the same match pattern."
   :init
   (defvar splitscreen/mode-map (make-sparse-keymap))
   (define-prefix-command 'splitscreen/prefix)
-  (define-key splitscreen/mode-map (kbd "C-w") 'splitscreen/prefix)
 
   (defun splitscreen/window-left () (interactive) (evil-window-left 1))
   (defun splitscreen/window-right () (interactive) (evil-window-right 1))
@@ -1126,33 +1122,34 @@ over any existing rules with the same match pattern."
   (define-key evil-window-map (kbd "o") nil)
   (define-key evil-window-map (kbd "x") nil)
 
-  (define-key splitscreen/prefix (kbd "h") 'splitscreen/window-left)
-  (define-key splitscreen/prefix (kbd "j") 'splitscreen/window-down)
-  (define-key splitscreen/prefix (kbd "k") 'splitscreen/window-up)
-  (define-key splitscreen/prefix (kbd "l") 'splitscreen/window-right)
-
-  (define-key splitscreen/prefix (kbd "C-h") 'splitscreen/decrease-width)
-  (define-key splitscreen/prefix (kbd "C-j") 'splitscreen/decrease-height)
-  (define-key splitscreen/prefix (kbd "C-k") 'splitscreen/increase-height)
-  (define-key splitscreen/prefix (kbd "C-l") 'splitscreen/increase-width)
-  (define-key splitscreen/prefix (kbd "s-h") 'splitscreen/decrease-width)
-  (define-key splitscreen/prefix (kbd "s-j") 'splitscreen/decrease-height)
-  (define-key splitscreen/prefix (kbd "s-k") 'splitscreen/increase-height)
-  (define-key splitscreen/prefix (kbd "s-l") 'splitscreen/increase-width)
-
-  (define-key splitscreen/prefix (kbd "%") 'split-window-right)
-  (define-key splitscreen/prefix (kbd "\"") 'split-window-below)
-  (define-key splitscreen/prefix (kbd "x") 'delete-window)
-  (define-key splitscreen/prefix (kbd "q") 'delete-window)
-  (define-key splitscreen/prefix (kbd "SPC") 'balance-windows)
-  (define-key splitscreen/prefix (kbd ";") 'md/close-side-windows)
-
   (define-minor-mode splitscreen-mode
     "Provides tmux-like bindings for managing windows and buffers.
                  See https://github.com/mattduck/splitscreen"
     :init-value 1 ; enable by default
     :global 1
-    :keymap splitscreen/mode-map))
+    :keymap splitscreen/mode-map)
+
+  :md/bind ((:map (splitscreen/mode-map)
+                  ("C-w" . splitscreen/prefix))
+            (:map (splitscreen/prefix)
+                  ("h" . splitscreen/window-left)
+                  ("j" . splitscreen/window-down)
+                  ("k" . splitscreen/window-up)
+                  ("l" . splitscreen/window-right)
+                  ("C-h" . splitscreen/decrease-width)
+                  ("C-j" . splitscreen/decrease-height)
+                  ("C-k" . splitscreen/increase-height)
+                  ("C-l" . splitscreen/increase-width)
+                  ("s-h" . splitscreen/decrease-width)
+                  ("s-j" . splitscreen/decrease-height)
+                  ("s-k" . splitscreen/increase-height)
+                  ("s-l" . splitscreen/increase-width)
+                  ("%" . split-window-right)
+                  ("\"" . split-window-below)
+                  ("x" . delete-window)
+                  ("q" . delete-window)
+                  ("SPC" . balance-windows)
+                  (";" . md/close-side-windows))))
 
 (use-package winner
   ;; I hit some issue using this with exwm
@@ -1601,9 +1598,9 @@ and that's all I need."
   (org-goto-interface 'outline-path-completion "For org-goto, use completion rather than the weird default interface where you search through the file")
   (org-outline-path-complete-in-steps nil "Search the whole path rather than having to select the top-level heading first then the children")
   (org-refile-use-outline-path t "When refiling, show the full path to the node rather than just the node name")
-  (org-highest-priority 65 "Priority A")
-  (org-lowest-priority 68 "Priority D")
-  (org-default-priority 68 "Default to D")
+  (org-priority-highest 65 "Priority A")
+  (org-priority-lowest 68 "Priority D")
+  (org-priority-default 68 "Default to D")
   (org-log-into-drawer t "Put state transitions into the LOGBOOK drawer, instead of the main body of the item")
   (org-latex-default-packages-alist
    '(("AUTO" "inputenc" t
@@ -2179,8 +2176,6 @@ delete-other-windows into a no-op, and then restore once the org function has ex
 (use-package edit-indirect)
 
 (use-package emacs
-  :demand t
-  :after (org edit-indirect)
   :config
   ;; Don't ask for confirmation on narrow-to-region
   (put 'narrow-to-region 'disabled nil)
@@ -2208,9 +2203,9 @@ delete-other-windows into a no-op, and then restore once the org function has ex
              (widen)))
           ((region-active-p)
            (edit-indirect-region (region-beginning) (region-end) t))
-          (edit-indirect--overlay
+          ((bound-and-true-p edit-indirect--overlay)
            (edit-indirect-commit))
-          (org-src-mode
+          ((bound-and-true-p org-src-mode)
            (org-edit-src-exit))
           ((derived-mode-p 'org-mode)
            (cond ((ignore-errors (org-edit-src-code) t))
@@ -2478,7 +2473,6 @@ consult-line-multi: call consult-line-multi to search all open project buffers"
                   ("jF" . md/consult-find-dwim)  ;; Search packages and other places
                   ("/" . consult-line)
                   ("j/" . md/consult-ripgrep-dwim)  ;; I have a few different uses for consult-ripgrep
-                  ("j." . xref-find-apropos)
                   ("." . consult-imenu)) ; See eglot section for consult-eglot-symbols, bound to j.
             (:map (global-map . normal)
                   ("C-o" . evil-collection-consult-jump-list))
@@ -2701,7 +2695,7 @@ that gets complicated"
 
             (:map (elfeed-search-mode-map)
                   ("SPC" . md/leader-map)
-                  ("C-h" . help-mode-map)
+                  ("C-h" . help-map)
                   ("q" . elfeed-search-quit-window)
                   ("j" . evil-next-visual-line)
                   ("n" . evil-next-visual-line)
@@ -2728,7 +2722,7 @@ that gets complicated"
                   ("h" . elfeed-kill-buffer)
                   ("q" . elfeed-kill-buffer)
                   ("SPC" . md/leader-map)
-                  ("C-h" . help-mode-map)
+                  ("C-h" . help-map)
                   ("n" . evil-next-visual-line)
                   ("C-n" . evil-next-visual-line)
                   ("C-p" . evil-previous-visual-line)
@@ -2967,8 +2961,9 @@ Can be re-evaluated and re-called to update faces interactively."
       (send-string-to-terminal seq)
       (setq md/terminal-cursor--last seq))))
 
-;; Faces that don't exist yet are skipped, so apply again once Magit loads
-(with-eval-after-load 'magit (md/terminal-theme-overrides))
+;; Faces that don't exist yet are skipped, so apply again as packages load
+(dolist (feature '(magit org markdown-mode))
+  (with-eval-after-load feature (md/terminal-theme-overrides)))
 (md/terminal-theme-overrides)
 
 (use-package emacs
@@ -3007,10 +3002,10 @@ can put you on a character that isn't actually the start of the defun."
                   ("gj" . md/next-defun))))
 
 (use-package go-mode
-  :defer t
-  :config
-  (progn
-    (add-hook 'before-save-hook 'gofmt-before-save)))
+  :init
+  (defun md/go-mode-setup ()
+    (add-hook 'before-save-hook #'gofmt-before-save nil t))
+  :hook (go-mode . md/go-mode-setup))
 
 (use-package graphql-mode
   :defer t)
@@ -3197,7 +3192,6 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
   :md/bind ((:map (md/leader-map)
                   ("g <RET>" . git-gutter-mode)
                   ("gh" . md/git-file-history)
-                  ("gl" . md/git-gutter-popup-hunk-overlay)
                   ("gL" . git-gutter:popup-hunk)
                   ("gk" . md/git-gutter-previous-hunk)
                   ("gp" . md/git-gutter-previous-hunk)
@@ -3507,11 +3501,11 @@ features, then I can get rid of this and just use xref."
     (interactive)
     (mapc #'treesit-install-language-grammar (mapcar #'car treesit-language-source-alist)))
 
-  :custom
-  (treesit-language-source-alist
-   '((python "https://github.com/tree-sitter/tree-sitter-python"))
-   "The treesitter grammars to use")
+  ;; A plain defvar, so `:custom' doesn't apply it
+  (add-to-list 'treesit-language-source-alist
+               '(python "https://github.com/tree-sitter/tree-sitter-python"))
 
+  :custom
   (major-mode-remap-alist
    '((python-mode . python-ts-mode))
    "Introduced in Emacs 29, presumably to support treesitter")
@@ -3540,9 +3534,7 @@ features, then I can get rid of this and just use xref."
 
 (use-package rainbow-mode
   :hook
-  ((css-mode . rainbow-mode)
-   (help-mode . rainbow-mode)
-   (html-mode . rainbow-mode))
+  (css-mode help-mode html-mode web-mode)
   :bind (:map md/leader-map
               ("tr" . rainbow-mode)))
 
@@ -3561,11 +3553,6 @@ to use.
 
 This can be used to run scripts in the context of the project's python -- this is initially
 just used by md/find-python-packages, but have other uses."
-
-    "Return the path to 'venv/bin/python' in the current project root, if it exists.
-If no 'venv/bin/python' file is found, check for a `pyrightconfig.json` file to locate
-the Python executable in an external virtual environment.
-If both attempts fail, return 'python' as a fallback."
 
     (let* ((project-root (project-root (project-current)))
            ;; If there's a venv directory, prefer it
@@ -3603,9 +3590,9 @@ out of eglot or an lsp server directly."
 myfunction`. This makes it easier to read."
     (format "%s: %s" type name))
 
-  :custom
-  (python-imenu-format-item-label-function #'md/python-imenu-format-item-label)
-  (python-imenu-format-parent-item-label-function #'md/python-imenu-format-item-label))
+  ;; These are plain defvars, so `:custom' doesn't apply them
+  (setq python-imenu-format-item-label-function #'md/python-imenu-format-item-label
+        python-imenu-format-parent-item-label-function #'md/python-imenu-format-item-label))
 
 (use-package php-mode
   :defer t)
@@ -3617,9 +3604,7 @@ myfunction`. This makes it easier to read."
   :defer t)
 
 (use-package web-mode
-  :mode
-  (("\\.html\\'" . web-mode))
-  (("\\.djhtml\\'" . web-mode))
+  :mode ("\\.html\\'" "\\.djhtml\\'")
   :custom
   (web-mode-enable-engine-detection t))
 
@@ -3630,7 +3615,7 @@ myfunction`. This makes it easier to read."
 (use-package conf-mode
   :mode (("\\.conf\\'" . conf-mode)
          ("\\.cfg\\'" . conf-mode)
-         ("\\.*rc\\'" . conf-mode)
+         ("\\(?:/\\.[^/]*\\|/[^/.]+\\)rc\\'" . conf-mode)
          ("\\.ssh/config\\'" . conf-mode)
          ("\\.ini\\'" . conf-mode)))
 
@@ -3650,6 +3635,7 @@ myfunction`. This makes it easier to read."
 
 (use-package gptel
   :defer t
+  :hook (org-mode . md/org-mode-gptel-hook)
   :init
 
   (defun md/gptel-same-window ()
@@ -3669,7 +3655,6 @@ so we wrap gptel and explicitly switch to the buffer."
       (gptel-mode)))
 
   (require 'comint) ;; for the face below
-  (add-hook 'org-mode-hook 'md/org-mode-gptel-hook)
   (font-lock-add-keywords 'org-mode '(("^-\\{5,\\}" (0 'comint-highlight-prompt))))
 
   (defun md/gptel-goto-next ()
@@ -3879,7 +3864,6 @@ buffers that have this set"
   :custom
   (gptel-default-mode 'org-mode "Use org in the chat buffer")
   (gptel-log-level 'info "Log requests and responses to buffer")
-  (gptel--system-message "You are a large language model living in Emacs and a helpful assistant. Respond concisely. Never use org headings in your response. Always put newlines between list elements." "Customise the default system prompt")
   (gptel-prompt-prefix-alist
    '((markdown-mode . "### ")
      (org-mode . "----- [user]\n\n")
@@ -3892,6 +3876,11 @@ buffers that have this set"
    "Use a clearer prompt/response divider for org")
 
   (gptel-post-response-functions '(md/gptel-post-response))
+
+  :config
+  ;; A plain defvar, so `:custom' doesn't apply it
+  (setq gptel--system-message
+        "You are a large language model living in Emacs and a helpful assistant. Respond concisely. Never use org headings in your response. Always put newlines between list elements.")
 
   :md/bind ((:map (org-mode-map)
                   ("C-c <RET>" . md/gptel-send))
