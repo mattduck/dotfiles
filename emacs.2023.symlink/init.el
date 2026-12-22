@@ -102,9 +102,6 @@ use it to compile the file"
          "--output" (match-string 1) "--auto" "--same-as" default-output)
         (setq exwm-randr-workspace-monitor-plist (list 0 default-output))))))
 
-(defun compat-string-width (STRING &optional FROM TO)
-  (string-width STRING FROM TO))
-
 ;; Don't scan every package for edits at startup. Edits saved inside Emacs are
 ;; still noticed; after editing a package elsewhere, run
 ;; `M-x straight-rebuild-package'.
@@ -129,6 +126,10 @@ use it to compile the file"
 ;; Use the Org bundled with Emacs. This must come before anything that depends on
 ;; org, or straight installs its own copy.
 (straight-use-package '(org :type built-in))
+;; Likewise for eglot and its dependencies. consult-eglot depends on eglot, and the
+;; copies straight would clone are older than Emacs's and clash with them.
+(dolist (package '(project xref eglot flymake jsonrpc eldoc external-completion seq))
+  (straight-register-package `(,package :type built-in)))
 
 (straight-use-package 'use-package)
 
@@ -768,7 +769,6 @@ To be called in display buffer alist config."
   ;; the past. Make sure they're disabled.
   (dolist (this-minor-mode
            '(csv-field-index-mode
-             diff-auto-refine-mode
              file-name-shadow-mode
              global-magit-file-mode
              mouse-wheel-mode))
@@ -796,7 +796,7 @@ To be called in display buffer alist config."
   (recentf-max-saved-items 200 "Increase the number of recentf files")
 
   (vc-follow-symlinks t "I don't want to confirm this every time")
-  (epa-pinentry-mode 'loopback "When showing the GPG prompt, use the minibuffer instead of popping up a separate GUI dialog box")
+  (epg-pinentry-mode 'loopback "When showing the GPG prompt, use the minibuffer instead of popping up a separate GUI dialog box")
 
   (initial-buffer-choice md/scratch-file-org "Open my org scratch file on startup")
 
@@ -905,7 +905,7 @@ To be called in display buffer alist config."
 
                   ;; Packages
                   ("Pi" . straight-use-package)
-                  ("Pu" . package-update)
+                  ("Pu" . straight-pull-all)
                   ("Pl" . package-list-packages)
                   ("Pr" . package-refresh-contents)
 
@@ -1236,7 +1236,7 @@ To be called in display buffer alist config."
     "Show a narrowed view of the next org node in the buffer.
 Can be used to cycle through nodes one by one."
     (interactive)
-    (when (org-buffer-narrowed-p)
+    (when (buffer-narrowed-p)
       (widen))
     (call-interactively 'org-next-visible-heading)
     (org-narrow-to-subtree)
@@ -1248,7 +1248,7 @@ Can be used to cycle through nodes one by one."
     "Show a narrowed view of the previous org node in the buffer.
 Can be used to cycle through nodes one by one."
     (interactive)
-    (when (org-buffer-narrowed-p)
+    (when (buffer-narrowed-p)
       (widen))
     (call-interactively 'org-previous-visible-heading)
     (org-narrow-to-subtree)
@@ -1628,7 +1628,7 @@ and that's all I need."
   (org-modules nil "Optional add-ons, mostly link types I don't use. ol-gnus alone pulls in most of Gnus")
   (org-src-window-setup 'current-window "When editing a src block, just use the current window instead of rearranging the frame")
   (org-indirect-buffer-display 'current-window "Similar to org-src-window-setup - I find this more intuitive")
-  (org-edit-src-content-indentation 0 "Don't indent code in a src block. This way it's easier to edit inline in the org buffer")
+  (org-src-content-indentation 0 "Don't indent code in a src block. This way it's easier to edit inline in the org buffer")
   (org-startup-folded t "Don't expand org buffers on open")
   (org-log-done 'time "Add timestamp when set task as closed")
   (org-id-link-to-org-use-id 'create-if-interactive "Use :ID: values when calling org-store-link, instead of it storing a text-search link that can break easily")
@@ -1642,7 +1642,9 @@ and that's all I need."
   (org-pretty-entities nil "I don't really use special characters and don't want them showing up accidentally")
   (org-fontify-quote-and-verse-blocks t)
   (org-image-actual-width 400 "Set width for images as their original size can be too big sometimes")
-  (org-capture-bookmark nil "Don't create a bookmark to the last captured item")
+  (org-bookmark-names-plist '(:last-refile "org-refile-last-stored"
+                              :last-capture-marker "org-capture-last-stored-marker")
+                            "Don't create a bookmark to the last captured item")
   (org-M-RET-may-split-line nil "If I press M-RET I want a new line, not to split the line")
   (org-goto-interface 'outline-path-completion "For org-goto, use completion rather than the weird default interface where you search through the file")
   (org-outline-path-complete-in-steps nil "Search the whole path rather than having to select the top-level heading first then the children")
@@ -3074,12 +3076,12 @@ can put you on a character that isn't actually the start of the defun."
     (evil-normal-state))
 
   (add-hook 'git-commit-setup-hook 'md/git-commit-setup)
-  (add-hook 'git-commit-setup-hook 'git-commit-turn-on-flyspell)
+  (add-hook 'git-commit-setup-hook 'git-commit-setup-flyspell)
 
   ;; Remove some default hooks that I don't use
   (remove-hook 'git-commit-setup-hook 'git-commit-save-message)
   (remove-hook 'git-commit-setup-hook 'git-commit-setup-changelog-support)
-  (remove-hook 'git-commit-setup-hook 'git-commit-turn-on-auto-fill)
+  (remove-hook 'git-commit-setup-hook 'git-commit-setup-auto-fill)
   (remove-hook 'git-commit-setup-hook 'git-commit-propertize-diff)
 
   (global-git-commit-mode 1))
