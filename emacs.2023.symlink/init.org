@@ -872,7 +872,7 @@ over any existing rules with the same match pattern."
       (window-height . (lambda (win)
                          ;; Adjust window height to fit buffer contents, up to a max height of 10 lines
                          (fit-window-to-buffer win 25 4))))
-     ("*\\(vterm\\)\\*"
+     ("\\*ghostel\\*"
       (display-buffer-reuse-window display-buffer-in-side-window)
       (side . bottom)
       (window-height . 0.33))
@@ -2936,71 +2936,83 @@ slot/window-level thing, not buffer-level."
   (eyebrowse-mode 1))
 #+end_src
 
-* [[https://github.com/akermu/emacs-libvterm][vterm]]
+* [[https://github.com/dakra/ghostel][ghostel]]
 
-Vterm is the most useful terminal emulator I've come across for emacs - it
-performs a lot better than term/ansi-term.
+A terminal emulator built on libghostty-vt, the terminal core from Ghostty. The
+native module is downloaded as a prebuilt binary on first use.
 
 #+begin_src emacs-lisp
-(use-package vterm
+(use-package ghostel
+  ;; Explicit recipe: my local straight recipe repositories predate ghostel
+  :straight (ghostel :type git :host github :repo "dakra/ghostel"
+                     :files ("lisp/*.el" "etc"))
   :demand t
   :after (evil)
   :init
-  (defun md/vterm-mode-hook ()
+  (defun md/ghostel-mode-hook ()
     "Remove the margins for more efficient side-window display"
     (evil-emacs-state)
-    (setq left-margin-width 0)
-    (set-window-buffer (selected-window) (current-buffer)))
+        (setq left-margin-width 0))
 
-  (defun md/run-in-vterm-buffer (buffer-name command)
+  (defun md/run-in-ghostel-buffer (buffer-name command)
     "Run the given command in the given buffer. Ideally this would
 also return the output of the command but for long-running stuff
 that gets complicated"
     (with-current-buffer buffer-name
-      (vterm-send-C-u)
+      (ghostel-send-key "u" "ctrl")
       (sleep-for 0 200) ;; allow line to clear
-      (vterm-send-string command)
-      (vterm-send-return)))
+      (ghostel-send-string command)
+      (ghostel-send-key "return")))
 
-  (defun md/vterm-command ()
-    "Prompt for a command and run it in my default vterm buffer"
+  (defun md/ghostel-command ()
+    "Prompt for a command and run it in my default ghostel buffer"
     (interactive)
-    (let ((shell-command (read-string "$ " nil 'md/vterm-history))
-          (vterm-buffer (get-buffer "*vterm*")))
-      (switch-to-buffer vterm-buffer)
+    (let ((shell-command (read-string "$ " nil 'md/ghostel-history)))
+      (unless (get-buffer "*ghostel*")
+        (ghostel))
+      (switch-to-buffer "*ghostel*")
       (evil-emacs-state)
-      (md/run-in-vterm-buffer "*vterm*" shell-command)))
+      (md/run-in-ghostel-buffer "*ghostel*" shell-command)))
 
-  (defun md/vterm-toggle ()
-    "Display or start a vterm buffer, or hide it if it's already visible."
+  (defun md/ghostel-toggle ()
+    "Display or start a ghostel buffer, or hide it if it's already visible."
     (interactive)
-    (let ((vterm-buffer (get-buffer "*vterm*")))
-      (if vterm-buffer
-          (if (get-buffer-window vterm-buffer)
-              (delete-window (get-buffer-window vterm-buffer))
+    (let ((ghostel-buffer (get-buffer "*ghostel*")))
+      (if ghostel-buffer
+          (if (get-buffer-window ghostel-buffer)
+              (delete-window (get-buffer-window ghostel-buffer))
             (progn
-              (switch-to-buffer vterm-buffer)
+              (switch-to-buffer ghostel-buffer)
               ;; Go to normal state so it's easy to read the buffer and close it
               (evil-normal-state)))
-        (vterm))))
+        (ghostel))))
 
   :config
-  (evil-set-initial-state 'vterm-mode 'emacs)
-  :hook ((vterm-mode . md/vterm-mode-hook))
+  (evil-set-initial-state 'ghostel-mode 'emacs)
+  ;; Take the ANSI colours from the term-color faces, which gruvbox themes. The
+  ;; theme has one shade per colour, so bright matches normal
+  (require 'term)
+  (dolist (color '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
+    (let ((spec `((t :inherit ,(intern (concat "term-color-" color))))))
+      (custom-set-faces
+       `(,(intern (concat "ghostel-color-" color)) ,spec)
+       `(,(intern (concat "ghostel-color-bright-" color)) ,spec))))
+  :hook ((ghostel-mode . md/ghostel-mode-hook))
   :md/bind ((:map (md/leader-map)
-                  (";v" . md/vterm-toggle)
-                  (";V" . md/vterm-command))
-            (:map (vterm-mode-map)
+                  (";v" . md/ghostel-toggle)
+                  (";V" . md/ghostel-command))
+            (:map (ghostel-semi-char-mode-map)
                   ("C-<SPC>" . md/leader-map)
-                  ("C-w" . splitscreen/prefix)
-                  ("C-g" . vterm--self-insert))
-            (:map (vterm-mode-map . normal)
+                  ("C-w" . splitscreen/prefix))
+            (:map (ghostel-mode-map . normal)
                   ("q" . quit-window)
-                  ("gk" . vterm-previous-prompt)
-                  ("gj" . vterm-next-prompt)))
+                  ("gk" . ghostel-previous-prompt)
+                  ("gj" . ghostel-next-prompt)))
   :custom
-  (vterm-max-scrollback 10000)
-  (vterm-buffer-name-string "vterm [%s]"))
+  (ghostel-module-auto-install 'download)
+  ;; The defaults, minus C-u so it reaches the shell, plus C-l and M-o
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-h" "C-l" "M-x" "M-o" "M-:" "C-\\"))
+  (ghostel-max-scrollback (* 10 1024 1024) "In bytes, roughly 10000 lines"))
 #+end_src
 
 * [[https://github.com/skeeto/elfeed][Elfeed]]

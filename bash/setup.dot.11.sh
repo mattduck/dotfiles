@@ -2,6 +2,11 @@
 export EDITOR="emacsclient -t"
 export ALTERNATE_EDITOR="nvim"
 
+# Inside an Emacs ghostel terminal, "emacsclient -t" would nest Emacs in itself
+if [[ "$INSIDE_EMACS" == ghostel* ]]; then
+    export EDITOR="vi"
+fi
+
 # Allow $HISTFILE to grow to 100k lines, and allow the `history` command to
 # access all of them rather than truncating
 export HISTFILESIZE=100000
