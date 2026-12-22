@@ -31,7 +31,7 @@
  ("ob-restclient.el" . "94dd9cd98ff50717135ed5089afb378616faf11a")
  ("orderless" . "d177e267f07817a6cb590a81b4ff4e2fca0ce76a")
  ("org-super-agenda" . "fb20ad9c8a9705aa05d40751682beae2d094e0fe")
- ("php-mode" . "31f702ee2de35d514fb633c0c37531cb648bff70")
+ ("php-mode" . "c56d0b2de8861773d86af4eef38be820604f42bb")
  ("queue" . "8df1334d54d4735d2f821790422a850dfaaa08ef")
  ("rainbow-mode" . "8af64da0a3d6d27ae7265e3d74b212a19763a406")
  ("restclient.el" . "e2a2b13482d72634f8e49864cd9e5c907a5fe137")
