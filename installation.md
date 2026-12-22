@@ -1,7 +1,8 @@
 # Installing and upgrading dotfiles
 
 Use Git, Python 3.10 or later and a filesystem supporting symlinks and
-`cp -a`. Set `DOTFILES` to this checkout. Stop the applications and agent
+`cp -a`. For trees with stale sockets, use BSD or GNU tar with ACL and
+extended attribute support. Set `DOTFILES` to this checkout. Stop the applications and agent
 sessions that write to the affected roots before migration. Record the old
 Git revision, `readlink` targets of any linked roots and a copy of the skip
 file outside the checkout. Keep a private backup of the active data. Allow
@@ -9,16 +10,41 @@ space for another copy of each linked root.
 
 ```sh
 export DOTFILES="$HOME/dotfiles"    # adjust for your clone
-"$DOTFILES/bin/,dotfiles-install" --check
+"$DOTFILES/bin/,dotfiles-install" --dry-run
 "$DOTFILES/bin/,dotfiles-install"
 "$DOTFILES/bin/,dotfiles-install" --check
 ```
+
+Use `,dotfiles-install --dry-run` to preview registrations, instruction
+sources, links and backup destinations. It reads migration trees to estimate
+space and detect unsupported entries, including active Unix sockets. It does not
+copy, switch roots or change the journal. Backup run IDs are illustrative.
+Exit status is zero for a valid plan even with changes, nonzero on error.
+A successful preview cannot guarantee that writers will stay idle or that
+copying and switching will succeed. Stop writers before the actual install.
+Use the owning wrapper's preview for any excluded roots.
 
 The check is read-only. It returns nonzero for drift, an interrupted operation
 or a conflict. An installer run without changes leaves the backups and journal
 alone. When another setup owns an excluded agent root, follow its upgrade
 instructions to activate its registrations. Never run an old installer on a
 migrated home.
+
+## Unix sockets during migration
+
+Stop the programs that own sockets before migrating a linked root. The
+installer uses a nonblocking Unix datagram probe without sending data.
+Only an explicit connection refusal qualifies as stale. An active or
+unverifiable socket blocks migration, as do other special files such as
+FIFOs. Retry the preview after stopping the owner. Do not delete a socket
+based on its age or name.
+
+A stale socket is omitted from the staged copy. Its original remains
+untouched for rollback. The owning program can bind a fresh socket after
+the switch. The installer streams an explicit list of the remaining paths
+through tar, verifies the staged tree and rechecks the source and omitted
+socket identities before cutover. A dry run only inspects the inputs and
+available space. It does not exercise the actual copy or tar options.
 
 ## What changes
 

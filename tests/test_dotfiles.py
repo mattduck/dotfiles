@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -99,6 +100,87 @@ class Home(unittest.TestCase):
     def inject(self, code):
         write(self.base / "sitecustomize.py", "import os, pathlib\n" + code)
         self.env["PYTHONPATH"] = str(self.base)
+
+    def test_preview(self):
+        self.live.symlink_to(self.config)
+        original = write(self.home / ".vimrc", "private")
+        write(self.repo / "agents/instructions.md", "do not print this")
+        preview = self.command("--dry-run")
+        self.assertIn("Migrate", preview)
+        self.assertIn("Estimated staging space", preview)
+        self.assertIn("Back up", preview)
+        self.assertIn("dotfiles_backup/", preview)
+        self.assertIn("Include", preview)
+        self.assertNotIn("do not print this", preview)
+        self.assertEqual(original.read_text(), "private")
+        self.assertTrue(self.live.is_symlink())
+        self.assertFalse(self.state.exists())
+        self.assertFalse((self.home / "dotfiles_backup").exists())
+        self.assertFalse(self.local.exists())
+        self.command("--check", "--dry-run", fails=True)
+        self.command()
+        journal = (self.state / "journal.json").stat()
+        self.assertIn("Dry run complete", self.command("--dry-run"))
+        self.assertEqual(journal, (self.state / "journal.json").stat())
+
+    def test_preview_lists_all_special_files(self):
+        self.live.symlink_to(self.config)
+        # Use short relative bind addresses even with long macOS temp paths.
+        before = Path.cwd()
+        try:
+            os.chdir(self.config)
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.bind("active.sock")
+                sock.listen()
+                with socket.socket(socket.AF_UNIX) as stale:
+                    stale.bind("stale.sock")
+                os.mkfifo("pipe")
+                report = self.command("--dry-run", fails=True)
+                for name in ("active.sock", "stale.sock", "pipe"):
+                    self.assertIn(name, report)
+                    self.assertTrue(Path(name).exists())
+                self.assertIn("active or unverified Unix socket", report)
+                self.assertIn("Omit stale Unix socket", report)
+                self.assertTrue(self.live.is_symlink())
+                self.assertFalse(self.state.exists())
+        finally:
+            os.chdir(before)
+
+    def test_socket_migration(self):
+        self.live.symlink_to(self.config)
+        folder = self.config / ("long-path-" * 12)
+        folder.mkdir()
+        write(folder / "-odd\nname", "keep").chmod(0o640)
+        (folder / "alias").symlink_to("-odd\nname")
+        before = Path.cwd()
+        try:
+            os.chdir(folder)
+            for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                with socket.socket(socket.AF_UNIX, kind) as sock:
+                    sock.bind(kind.name)
+                    self.assertIn(
+                        "blocks migration", self.command("--dry-run", fails=True)
+                    )
+                    self.assertIn("blocks migration", self.command(fails=True))
+                    self.assertTrue(self.live.is_symlink())
+                    self.assertTrue(Path(kind.name).is_socket())
+            preview = self.command("--dry-run")
+            self.assertEqual(preview.count("Omit stale Unix socket"), 2)
+            self.assertTrue(self.live.is_symlink())
+            self.command()
+            self.command("--check")
+            dest = self.live / folder.name
+            for name in ("SOCK_DGRAM", "SOCK_STREAM"):
+                self.assertTrue(Path(name).is_socket())
+                self.assertFalse((dest / name).exists())
+            self.assertEqual((dest / "alias").read_text(), "keep")
+            self.assertEqual((dest / "alias").stat().st_mode & 0o777, 0o640)
+            with socket.socket(socket.AF_UNIX) as restarted:
+                os.chdir(dest)
+                restarted.bind("SOCK_STREAM")
+                restarted.listen()
+        finally:
+            os.chdir(before)
 
     def test_fresh_priority_and_prune(self):
         self.command("--check", fails=True)

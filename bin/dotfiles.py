@@ -1,6 +1,7 @@
 """Resolve home-relative defaults and local registrations before changing HOME."""
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -120,10 +122,12 @@ def skipped(dest, skips):
     )
 
 
-def read_skips():
+def read_skips(text=None):
+    if text is None:
+        text = SKIP.read_text() if SKIP.exists() else ""
     return {
         Path(value)
-        for line in (SKIP.read_text().splitlines() if SKIP.exists() else [])
+        for line in text.splitlines()
         if (value := line.partition("#")[0].strip())
     }
 
@@ -209,7 +213,8 @@ def skills(folder, exclude):
 
 
 class Sources:
-    def __init__(self, skips):
+    def __init__(self, skips, *, preview=None, verbose=False):
+        self.verbose = verbose
         self.skips = skips
         self.targets = {}
         self.known = {}
@@ -217,11 +222,30 @@ class Sources:
         self.roots = {dest: {REPO / (dest.name[1:] + ".symlink")} for dest in ROOTS[:3]}
         self.roots[ROOTS[3]] = set()
         self.aliases = {}
-        for source in [REPO, *registrations()]:
+        ordered = registrations()
+        if preview and preview[0] not in ordered:
+            ordered.append(preview[0])
+            ordered.sort(key=lambda path: int(path.name.split("-")[0]))
+        for source in [REPO, *ordered]:
             seen = set()
-            for dest, path in defaults() if source == REPO else leaves(source, source):
-                self.offer(seen, dest, path)
-            self.agents(source / "agents", seen)
+            if preview and source == preview[0]:
+                # Model the wrapper's proposed links without publishing them.
+                _, info, removed = preview
+                links = {Path(k): Path(v) for k, v in info["links"].items()}
+                if source.exists():
+                    for dest, path in leaves(source, source):
+                        if dest not in links and str(dest) not in removed:
+                            self.offer(seen, dest, path)
+                for dest, path in links.items():
+                    if dest.parts[0].startswith("."):
+                        self.offer(seen, dest, path)
+                self.agents(source / "agents", seen, info, links)
+            else:
+                for dest, path in (
+                    defaults() if source == REPO else leaves(source, source)
+                ):
+                    self.offer(seen, dest, path)
+                self.agents(source / "agents", seen)
             if source in (REPO, LOCAL / "00-preserved"):
                 # A newly preserved fragment follows defaults and any shared
                 # priority-zero instructions, just as on subsequent runs.
@@ -253,28 +277,34 @@ class Sources:
             and os.readlink(path) == "pep8"
         ):
             target = "pep8"
+        if self.verbose and dest in self.targets:
+            print(f"Override ~/{dest}: {self.targets[dest]} -> {target}")
         self.targets[dest] = str(target)
 
-    def agents(self, folder, seen):
-        if not present(folder):
-            return
-        require(
-            folder.is_dir() and not folder.is_symlink(),
-            f"Expected a real directory {folder}",
-        )
-        meta = folder / "legacy.json"
-        info = json.loads(meta.read_text()) if present(meta) else {}
+    def agents(self, folder, seen, info=None, links=None):
+        def entry(name):
+            return (links or {}).get(Path("agents") / name, folder / name)
+
+        if info is None:
+            if not present(folder):
+                return
+            require(
+                folder.is_dir() and not folder.is_symlink(),
+                f"Expected a real directory {folder}",
+            )
+            meta = folder / "legacy.json"
+            info = json.loads(meta.read_text()) if present(meta) else {}
         exclude = set(info.get("aliases", []))
         if "claude" in info:
             self.roots[Path(".claude")].add(Path(info["claude"]).resolve(strict=True))
         for name in exclude:
             self.aliases.setdefault(Path(".agents/skills", name), set()).add(
-                (folder / "skills").resolve(strict=True) / name
+                (entry("skills")).resolve(strict=True) / name
             )
-        original = skills(folder / "skills", exclude)
-        variants = skills(folder / "skills-codex", ())
-        for path in (folder / "skills", folder / "skills-codex"):
-            if path.is_symlink():
+        original = skills(entry("skills"), exclude)
+        variants = skills(entry("skills-codex"), ())
+        for path in (entry("skills"), entry("skills-codex")):
+            if path.is_symlink() or (links and path in links.values()):
                 self.roots[ROOTS[3]].add(path.resolve(strict=True))
         for name, variant in variants.items():
             require(name in original, f"Orphan variant {name}")
@@ -293,10 +323,12 @@ class Sources:
 
         for dest, agent in DOCS.items():
             for name in ("instructions", agent):
-                fragment = folder / (name + ".md")
+                fragment = entry(name + ".md")
                 if not present(fragment):
                     continue
                 self.known.setdefault(dest, set()).add(checked_source(fragment))
+                if self.verbose and not skipped(dest, self.skips):
+                    print(f"Include {fragment} in ~/{dest}")
                 text = fragment.read_text()
                 if name == "claude" and info.get("import"):
                     header, sep, text = text.partition("\n")
@@ -308,7 +340,27 @@ class Sources:
                     self.fragments[dest].append(text.strip("\n"))
 
 
-def inventory(root):
+def stale_socket(path):
+    """Probe a filesystem socket without sending data or opening a stream.
+
+    An active datagram endpoint accepts connect, a stream endpoint rejects
+    the socket type. Only an explicitly refused connection indicates stale
+    state. A short relative address avoids the Unix socket path length limit.
+    """
+    cwd = os.open(".", os.O_RDONLY)
+    try:
+        os.chdir(path.parent)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+            probe.setblocking(False)
+            return probe.connect_ex(path.name) == errno.ECONNREFUSED
+    except OSError:
+        return False
+    finally:
+        os.fchdir(cwd)
+        os.close(cwd)
+
+
+def inventory(root, *, blockers=None, omitted=None):
     """Fingerprint files without traversing symlinks or logging contents."""
     result = {}
 
@@ -324,23 +376,77 @@ def inventory(root):
             for child in path.iterdir():
                 walk(child)
         else:
-            raise ValueError(
-                f"Stop writers and remove special file {path} before migration"
-            )
+            kind = "special file"
+            if stat.S_ISSOCK(mode):
+                kind = "active or unverified Unix socket"
+                if omitted is not None and stale_socket(path):
+                    key = (st.st_dev, st.st_ino, st.st_ctime_ns)
+                    if identity(path) == list(key[:2]):
+                        omitted[path.relative_to(root)] = key
+                        return
+            problem = f"{kind} blocks migration: {path}"
+            if blockers is None:
+                raise ValueError(problem)
+            blockers.append(problem)
+            return
         result[path.relative_to(root)] = (mode, data)
 
     walk(root)
     return result
 
 
+def copy_size(source):
+    return sum(p.lstat().st_size for p in source.rglob("*") if not p.is_symlink())
+
+
+def copy_selected(source, staging, entries):
+    """Stream the verified file list through BSD/GNU tar, excluding sockets.
+
+    Avoid cp -a on trees with sockets: implementations skip, recreate or
+    error on socket nodes. Use NUL-separated literal names for private paths.
+    """
+    staging.mkdir()
+    flags = ["--acls", "--xattrs"]
+    with tempfile.TemporaryFile(dir=staging.parent) as names:
+        for rel in sorted(entries):
+            names.write(os.fsencode(str(rel)) + b"\0")
+        names.seek(0)
+        with subprocess.Popen(
+            ["tar", *flags, "-cf", "-", "--no-recursion", "--null", "-T", "-"],
+            cwd=source,
+            stdin=names,
+            stdout=subprocess.PIPE,
+        ) as archive:
+            try:
+                subprocess.run(
+                    ["tar", *flags, "-xpf", "-"],
+                    cwd=staging,
+                    stdin=archive.stdout,
+                    check=True,
+                )
+            finally:
+                archive.stdout.close()
+            require(archive.wait() == 0, f"Failed to archive {source}")
+
+
+def report_omissions(source, omitted):
+    for rel in sorted(omitted):
+        print(f"Omit stale Unix socket (original untouched): {source / rel}")
+
+
 def copy_tree(source, staging):
-    required = sum(p.lstat().st_size for p in source.rglob("*") if not p.is_symlink())
+    required = copy_size(source)
     require(
         shutil.disk_usage(staging.parent).free > required,
         f"Insufficient space for {source}",
     )
-    before = inventory(source)
-    subprocess.run(["cp", "-a", source, staging], check=True)
+    omitted = {}
+    before = inventory(source, omitted=omitted)
+    if omitted:
+        report_omissions(source, omitted)
+        copy_selected(source, staging, before)
+    else:
+        subprocess.run(["cp", "-a", source, staging], check=True)
     # Darwin applies the caller's umask to copied symlinks, even with cp -a.
     if sys.platform == "darwin":
         for rel, (mode, _) in before.items():
@@ -356,7 +462,7 @@ def copy_tree(source, staging):
                 link(path, str(absolute))
                 if sys.platform == "darwin":
                     os.chmod(path, stat.S_IMODE(before[rel][0]), follow_symlinks=False)
-    return before
+    return before, omitted
 
 
 def identity(path):
@@ -671,7 +777,7 @@ class Install:
                     not (previous and len(dest.parts) > 1),
                     f"Changed managed file {live}, expected link to {previous}",
                 )
-                print(f"Back up {live}")
+                print(f"Back up {live} -> {self.journal.run / dest}")
         if not root:
             self.observed[dest] = identity(live) if present(live) else None
         print(f"Link {live} -> {target}")
@@ -690,7 +796,7 @@ class Install:
                     if root / item.name not in self.actions and item.name not in IGNORE:
                         (stage / item.name).symlink_to(item)
             else:
-                before = copy_tree(source, stage)
+                before, omitted = copy_tree(source, stage)
             for dest, target in self.actions.items():
                 if not dest.is_relative_to(root):
                     continue
@@ -713,8 +819,10 @@ class Install:
                     require(
                         staged.get(rel) == entry, f"Changed staged path {stage / rel}"
                     )
+                rechecked = {}
                 require(
-                    before == inventory(source),
+                    before == inventory(source, omitted=rechecked)
+                    and omitted == rechecked,
                     f"Source changed while copying {source}",
                 )
             require(
@@ -756,6 +864,34 @@ class Install:
             or self.moves
             or self.roots
         )
+
+    def preview(self):
+        """Read migration inputs, including ignored state, without staging copies."""
+        blockers = []
+        totals = {}
+        for root, source in self.moves.items():
+            if root == ROOTS[3]:
+                continue
+            parent = (HOME / root).parent
+            size = copy_size(source)
+            print(f"Copy {source} -> ~/{root} ({size:,} bytes)")
+            device = parent.stat().st_dev
+            totals[device] = totals.get(device, 0) + size
+            free = shutil.disk_usage(parent).free
+            print(f"Estimated staging space: {totals[device]:,} bytes, {free:,} free")
+            if totals[device] >= free:
+                blockers.append(f"Insufficient space for {source}")
+            omitted = {}
+            inventory(source, blockers=blockers, omitted=omitted)
+            report_omissions(source, omitted)
+            if omitted and not shutil.which("tar"):
+                blockers.append("BSD or GNU tar required to omit stale sockets")
+        for local, old in self.preserve.items():
+            print(f"Preserve {old} -> {local}")
+        for dest in sorted(self.adopt):
+            print(f"Record existing link ~/{dest}")
+        require(not blockers, "\n".join(blockers))
+        print("Dry run complete. No changes made.")
 
     def apply(self):
         for local, old in self.preserve.items():
@@ -896,7 +1032,14 @@ def main():
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("files", nargs="+")
     else:
-        parser.add_argument("--check", action="store_true")
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--check", action="store_true")
+        if command == ",dotfiles-install":
+            mode.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="preview changes and inspect migration inputs without writing",
+            )
     args = parser.parse_args()
     os.umask(0o077)
     lock = os.open(HOME, os.O_RDONLY)
@@ -904,14 +1047,18 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         safe_home()
         install = command == ",dotfiles-install"
-        journal = Journal(not install or args.check)
-        sources = Sources(read_skips())
+        preview = install and args.dry_run
+        journal = Journal(not install or args.check or preview)
+        sources = Sources(read_skips(), verbose=preview)
         if command == ",dotfiles-add":
             adoption(args.files, sources, journal, args.dry_run)
         elif install:
             plan = Install(sources, journal)
             if args.check:
                 return int(plan.changed())
+            if preview:
+                plan.preview()
+                return 0
             plan.apply()
         else:
             docs = Documents(sources, journal)
