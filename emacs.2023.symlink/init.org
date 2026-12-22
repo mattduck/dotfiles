@@ -961,10 +961,6 @@ To be called in display buffer alist config."
       (display-buffer-reuse-window display-buffer-in-side-window)
       (side . bottom)
       (window-height . 0.10))
-     ("\\*aider-"
-      (display-buffer-reuse-window display-buffer-in-side-window)
-      (side . right)
-      (window-width . 80))
      ("\\*babel-" ;; Name prefix I'll use for babel sessions as they don't have a naming convention
       (display-buffer-reuse-window display-buffer-in-side-window)
       (side . bottom)
