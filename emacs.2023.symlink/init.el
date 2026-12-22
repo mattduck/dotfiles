@@ -21,7 +21,8 @@
 (declare-function gptel-request "gptel")
 (declare-function gptel-prompt-prefix-string "gptel")
 (declare-function gptel-response-prefix-string "gptel")
-(declare-function gptel-context-remove "gptel-context")
+(declare-function gptel-context-remove-all "gptel-context")
+(declare-function gptel-make-openai "gptel-openai")
 (declare-function gptel-context--add-region "gptel-context")
 (declare-function markdown-syntax-propertize "markdown-mode")
 (declare-function markdown-syntax-propertize-extend-region "markdown-mode")
@@ -3635,6 +3636,7 @@ myfunction`. This makes it easier to read."
                   ("gj" . markdown-next-visible-heading))))
 
 (use-package gptel
+  :disabled t
   :defer t
   :hook (org-mode . md/org-mode-gptel-hook)
   :init
@@ -3763,16 +3765,10 @@ appropriate text properties so that gptel knows it's a response."
     "gptel doesn't provide a way to remove all context without
 interacting with the context buffer.
 
-This provides a shorthand to do that by setting gptel-context--alist to nil. We
-also call the context-remove function, so that if gptel has highlighted part of
-a buffer and I'm currently looking at that buffer, the highlights will be
-removed.
-
-TBD on how well this works."
+This provides a shorthand to do that including any highlights in buffers."
     (interactive)
     (require 'gptel-context)
-    (setq gptel-context--alist nil)
-    (gptel-context-remove)
+    (gptel-context-remove-all)
     (message "Removed all gptel context"))
 
   (defun md/gptel-context-dwim ()
@@ -3813,8 +3809,11 @@ EXTRA FORMATTING OR ANY OTHER EXPLANATION. Keep the user's original comments in 
                            (set-marker (make-marker) (cdr bounds)))
             :callback
             (lambda (response info)
-              (if (not response)
-                  (message "ChatGPT response failed with: %s" (plist-get info :status))
+              ;; Anything else non-nil is reasoning or an abort notice
+              (cond
+               ((not response)
+                (message "ChatGPT response failed with: %s" (plist-get info :status)))
+               ((stringp response)
                 (let* ((bounds (plist-get info :context))
                        (beg (car bounds))
                        (end (cdr bounds))
@@ -3826,7 +3825,7 @@ EXTRA FORMATTING OR ANY OTHER EXPLANATION. Keep the user's original comments in 
                       (insert response)
                       (set-marker beg nil)
                       (set-marker end nil)
-                      (message "Rewrote region. Original region saved to kill-ring."))))))))
+                      (message "Rewrote region. Original region saved to kill-ring.")))))))))
       (message "Not in region")))
 
   (defun md/gptel-send ()
@@ -3881,10 +3880,14 @@ buffers that have this set"
 
   (gptel-post-response-functions '(md/gptel-post-response))
 
+  (gptel-model 'gpt-4o-mini)
+  (gptel-system-prompt
+   "You are a large language model living in Emacs and a helpful assistant. Respond concisely. Never use org headings in your response. Always put newlines between list elements.")
+
   :config
-  ;; A plain defvar, so `:custom' doesn't apply it
-  (setq gptel--system-message
-        "You are a large language model living in Emacs and a helpful assistant. Respond concisely. Never use org headings in your response. Always put newlines between list elements.")
+  ;; gptel only creates a backend on the first request, but
+  ;; `gptel-org-set-properties' needs one before that
+  (setq gptel-backend (gptel-make-openai "ChatGPT" :key 'gptel-api-key :stream t))
 
   :md/bind ((:map (org-mode-map)
                   ("C-c <RET>" . md/gptel-send))

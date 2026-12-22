@@ -21,7 +21,7 @@
  ("gnu-elpa-mirror" . "97f6fd99aa7184c6bcd23cffc7653b8212479cc6")
  ("go-mode.el" . "166dfb1e090233c4609a50c2ec9f57f113c1da72")
  ("goto-chg" . "72f556524b88e9d30dc7fc5b0dc32078c166fda7")
- ("gptel" . "4aa6b7ca79b1548c36e593d0d68d2dfa644fa958")
+ ("gptel" . "8be3336b62cbe741de2125c76c757b17c641a3c7")
  ("graphql-mode" . "49a391b5290e3354b07f7b77ded97a154c084f46")
  ("helpful" . "94c25337b2de2f9da60914a7c0c6cca9584c0231")
  ("ht.el" . "1c49aad1c820c86f7ee35bf9fff8429502f60fef")
