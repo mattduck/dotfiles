@@ -20,6 +20,7 @@
   (find-file (md/emacs-get-path "init.org"))
   (setq-local org-confirm-babel-evaluate nil)
   (org-babel-tangle nil "init.el")
+  (byte-recompile-directory (md/emacs-get-path "vendor") 0)
   (byte-compile-file (md/emacs-get-path "init.el")))
 
 (defun md/dotfiles-compile-early ()

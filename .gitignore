@@ -41,7 +41,10 @@ emacs.*.symlink/projects
 emacs.*.symlink/recentf
 emacs.*.symlink/request
 emacs.*.symlink/request/
-emacs.*.symlink/straight/
+emacs.*.symlink/straight/*
+!emacs.*.symlink/straight/versions/
+!emacs.*.symlink/vendor/
+emacs.*.symlink/vendor/**/*.elc
 emacs.*.symlink/tramp
 emacs.*.symlink/transient
 emacs.*.symlink/tree-sitter

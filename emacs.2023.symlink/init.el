@@ -29,7 +29,6 @@
 (declare-function markdown-fontify-code-block-natively "markdown-mode")
 (declare-function LaTeX-narrow-to-environment "latex")
 (declare-function restclient-narrow-to-current "restclient")
-(declare-function org-mind-map-write-named "org-mind-map")
 (declare-function treemacs-collapse-other-projects "treemacs")
 (declare-function treemacs-follow-mode "treemacs-follow-mode")
 (declare-function treemacs--propagate-new-icons "treemacs-icons")
@@ -131,7 +130,8 @@ use it to compile the file"
 (dolist (package '(project xref eglot flymake jsonrpc eldoc external-completion seq))
   (straight-register-package `(,package :type built-in)))
 
-(straight-use-package 'use-package)
+(straight-use-package '(use-package :type built-in))
+(straight-use-package '(bind-key :type built-in))
 
 ;; Needed by magit and transient. straight's recipe repositories either lack these
 ;; or point somewhere that no longer exists.
@@ -233,6 +233,8 @@ See `use-package-normalize/:md/bind' for full docs."
 ;; t)
 
 (use-package exec-path-from-shell
+  :straight nil
+  :load-path "vendor/exec-path-from-shell"
   :if (memq window-system '(mac ns))
   :demand t
   :config
@@ -249,6 +251,7 @@ See `use-package-normalize/:md/bind' for full docs."
 (use-package f :demand t)
 
 (use-package exwm
+  :disabled t
   :if (md/exwm-enabled)
   :after (evil)
   :demand t
@@ -324,6 +327,7 @@ See `use-package-normalize/:md/bind' for full docs."
 
 ;; randr / multi-monitor support for exwm
 (use-package exwm-randr
+  :disabled t
   :if (md/exwm-enabled)
   :after (exwm)
   :straight nil
@@ -905,9 +909,6 @@ To be called in display buffer alist config."
 
                   ;; Packages
                   ("Pi" . straight-use-package)
-                  ("Pu" . straight-pull-all)
-                  ("Pl" . package-list-packages)
-                  ("Pr" . package-refresh-contents)
 
                   ;; Formatting
                   ("Fj" . json-pretty-print)
@@ -963,12 +964,12 @@ To be called in display buffer alist config."
   :config (global-undo-tree-mode 1))
 
 (use-package key-chord
+  :straight nil
+  :load-path "vendor/key-chord"
   :custom
   (key-chord-two-keys-delay 0.4 "Set key delay")
   :config
   (key-chord-mode 1))
-
-(use-package use-package-chords)
 
 (use-package evil
   :demand t
@@ -989,6 +990,12 @@ To be called in display buffer alist config."
     (interactive)
     (evil-normal-state)
     (md/save-if-not-remote))
+
+  ;; Easy ways to leave insert and replace state
+  (key-chord-define evil-insert-state-map "jj" 'md/normal-state-and-save)
+  (key-chord-define evil-insert-state-map "jk" 'evil-normal-state)
+  (key-chord-define evil-replace-state-map "jj" 'md/normal-state-and-save)
+  (key-chord-define evil-replace-state-map "jk" 'evil-normal-state)
 
   (defun md/evil-fill (&optional start end)
     "A DWIM fill function for the highlighted region or current paragraph."
@@ -1080,16 +1087,6 @@ To be called in display buffer alist config."
                   ("C-i" . help-go-forward)
                   ("C-o" . help-go-back)
                   ("<RET>" . help-follow-symbol)))
-
-  :chords
-  (:map evil-insert-state-map
-        ;; Easy way to leave normal state
-        ("jj" . md/normal-state-and-save)
-        ("jk" . evil-normal-state)
-        :map evil-replace-state-map
-        ("jj" . md/normal-state-and-save)
-        ("jk" . evil-normal-state))
-
   :init
   ;; Don't jump forward using C-i - we want to insert a TAB instead. This also
   ;; fixes issue where enabling evil prevents TAB from cycling headings in org-mode.
@@ -2129,6 +2126,8 @@ function has exited."
   </script>"))
 
 (use-package org-bullets
+  :straight nil
+  :load-path "vendor/org-bullets"
   :hook ((org-mode . org-bullets-mode))
   :custom
   (org-bullets-bullet-list '("■"
@@ -2143,89 +2142,26 @@ function has exited."
 
 (use-package org-super-agenda)
 
-(use-package org-fancy-priorities)
+(use-package org-fancy-priorities
+  :straight nil
+  :load-path "vendor/org-fancy-priorities"
+  :commands (org-fancy-priorities-mode))
 
 (use-package ox-rss
+  :straight nil
+  :load-path "vendor/ox-rss"
   :after (ox-publish)
-  :demand t
-  :config
-  (when (fboundp 'org-rss-final-function)
-    (fmakunbound 'org-rss-final-function)
-    (defun org-rss-final-function (contents backend info)
-      "Prettify the RSS output. Copied from ox-rss, but doesn't call indent-region"
-      (with-temp-buffer
-        (xml-mode)
-        (insert contents)
-        ;;(indent-region (point-min) (point-max))
-        (buffer-substring-no-properties (point-min) (point-max))))))
+  :demand t)
 
 (use-package ob-restclient
   :commands (org-babel-execute:restclient))
 
 (use-package ox-org :after (ox) :demand t :straight nil)
 
-(use-package org-mind-map
-  :commands (org-mind-map-write md/org-mind-map-export)
-  ;; includes my fix https://github.com/the-humanities/org-mind-map/pull/52
-  :straight (:host github :repo "mattduck/org-mind-map")
-  :load-path "/f/dotfiles/../emacs.default/non-elpa/org-mind-map"
-
-  :custom
-  (org-mind-map-include-text nil)
-  (org-mind-map-engine "dot")
-  (org-mind-map-tag-colors 'nil)
-  (org-mind-map-wrap-text-length 30)
-  (org-mind-map-default-node-attribs '(("shape" . "plaintext")))
-  (org-mind-map-default-edge-attribs '(("color" . "#cccccc")
-                                       ("arrowhead" . "none")
-                                       ("arrowtail" . "none")))
-  (org-mind-map-default-graph-attribs '(("autosize" . "false")
-                                        ("size" . "125,50")
-                                        ("resolution" . "100")
-                                        ("nodesep" . "0.4")
-                                        ("margin" . "0.1")
-                                        ("overlap" . "false")
-                                        ("splines" . "ortho")
-                                        ("rankdir" . "LR")))
-
-  :config
-  (defun md/org-mind-map-export ()
-    "org-mind-map export with some tag/property replacement"
-    (interactive)
-    (let ((current-buffer-contents ;; either selected region or whole buffer
-           (if (region-active-p)
-               (buffer-substring (region-beginning) (region-end))
-             (buffer-string)))
-          (base-filename  ;; if can't detect filename, prompt for it
-           (file-name-sans-extension
-            (file-name-sans-extension
-             (if buffer-file-name buffer-file-name
-               (completing-read "filename: " (directory-files "."))))))
-          (buffer-offset 0))
-      (with-temp-buffer
-        (insert current-buffer-contents)
-        (goto-char (point-min))
-        (org-mode)
-        (org-align-tags t)
-        (org-element-map (org-element-parse-buffer 'object nil) 'headline
-          (lambda (elem)
-            (goto-char (+ (org-element-property :begin elem) buffer-offset))
-            (let ((first-tag (car (org-get-tags nil t)))
-                  (elem-buffer-size (buffer-size))
-                  (elem-offset 0))
-              (cond ((string= first-tag "red") (org-set-property "OMM-COLOR" "#AF7575"))
-                    ((string= first-tag "amber") (org-set-property "OMM-COLOR" "#EFD8A1"))
-                    ((string= first-tag "green") (org-set-property "OMM-COLOR" "#BCD693"))
-                    ((string= first-tag "blue") (org-set-property "OMM-COLOR" "#AFD7DB"))
-                    (t nil))
-              (org-set-tags "")
-              ;; Offset is used to account for the fact that we have added/removed characters,
-              ;; so the old :begin value will be wrong.
-              (setq elem-offset (- (buffer-size) elem-buffer-size))
-              (setq buffer-offset (+ buffer-offset elem-offset)))))
-        (org-mind-map-write-named (concat base-filename ".mind-map") (concat base-filename ".mind-map.dot") t)))))
-
-(use-package edit-indirect)
+(use-package edit-indirect
+  :straight nil
+  :load-path "vendor/edit-indirect"
+  :commands (edit-indirect-region edit-indirect-commit))
 
 (use-package emacs
   :config
@@ -2576,6 +2512,9 @@ eldoc integration. For emacs-lisp mode we use the helpful-at-point function."
                   ("q" . md/quit-and-kill-window))))
 
 (use-package free-keys
+  :straight nil
+  :load-path "vendor/free-keys"
+  :commands (free-keys)
   :defer t
   :md/bind ((:map (help-map)
                ("@" . free-keys))))
@@ -2706,7 +2645,7 @@ that gets complicated"
                   ("gk" . ghostel-previous-prompt)
                   ("gj" . ghostel-next-prompt)))
   :custom
-  (ghostel-module-auto-install 'download)
+  (ghostel-module-auto-install 'ask "Don't fetch a prebuilt binary without asking")
   ;; The defaults, minus C-u so it reaches the shell, plus C-l and M-o
   (ghostel-keymap-exceptions '("C-c" "C-x" "C-h" "C-l" "M-x" "M-o" "M-:" "C-\\"))
   (ghostel-max-scrollback (* 10 1024 1024) "In bytes, roughly 10000 lines"))
@@ -2791,6 +2730,8 @@ that gets complicated"
                   ("b" . evil-backward-word-begin))))
 
 (use-package fic-mode
+  :straight nil
+  :load-path "vendor/fic-mode"
   :hook ((prog-mode . fic-mode))
   :custom
   (fic-highlighted-words '("TODO" "FIX" "FIXME" "BUG" "WARN" "NOTE" "WARNING" "HACK" "NOTE" "ERROR" "MATT" "DEPRECATED" "BREAKPOINT") "")
@@ -3258,6 +3199,9 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
                   ("C-k" . md/git-gutter-previous-hunk))))
 
 (use-package github-browse-file
+  :straight nil
+  :load-path "vendor/github-browse-file"
+  :commands (github-browse-file)
   :config
   (progn
     (setq github-browse-file-show-line-at-point t))
@@ -3265,6 +3209,7 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
         ("go" . github-browse-file)))
 
 (use-package treemacs
+  :disabled t
   :defer t
   :init
   (defun md/treemacs-mode-hook ()
