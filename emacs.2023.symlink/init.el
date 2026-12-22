@@ -9,6 +9,8 @@
 (declare-function exwm-randr-enable "exwm-randr")
 (declare-function exwm-workspace-rename-buffer "exwm-workspace")
 (declare-function eglot-current-server "eglot")
+(declare-function eglot-format-buffer "eglot")
+(declare-function eglot-managed-p "eglot")
 (declare-function eglot-uri-to-path "eglot")
 (declare-function eglot--TextDocumentPositionParams "eglot")
 (declare-function eglot--hover-info "eglot")
@@ -2994,11 +2996,19 @@ can put you on a character that isn't actually the start of the defun."
                   ("gk" . md/prev-defun)
                   ("gj" . md/next-defun))))
 
-(use-package go-mode
+(use-package go-ts-mode
+  :straight nil
+  :defer t
   :init
-  (defun md/go-mode-setup ()
-    (add-hook 'before-save-hook #'gofmt-before-save nil t))
-  :hook (go-mode . md/go-mode-setup))
+  (defun md/go-format-buffer ()
+    (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (eglot-format-buffer)))
+
+  (defun md/go-ts-mode-setup ()
+    (add-hook 'before-save-hook #'md/go-format-buffer nil t))
+
+  :hook ((go-ts-mode . md/go-ts-mode-setup)
+         (go-ts-mode . eglot-ensure)))
 
 (use-package graphql-mode
   :defer t)
@@ -3506,6 +3516,11 @@ features, then I can get rid of this and just use xref."
                '(python "https://github.com/tree-sitter/tree-sitter-python"))
 
   :custom
+  ;; Offers to install these grammars if they're missing. Keep this above
+  ;; `major-mode-remap-alist', which setting it also changes
+  (treesit-enabled-modes
+   '(dockerfile-ts-mode go-ts-mode go-mod-ts-mode go-work-ts-mode))
+
   (major-mode-remap-alist
    '((python-mode . python-ts-mode))
    "Introduced in Emacs 29, presumably to support treesitter")
@@ -3597,9 +3612,6 @@ myfunction`. This makes it easier to read."
         python-imenu-format-parent-item-label-function #'md/python-imenu-format-item-label))
 
 (use-package php-mode
-  :defer t)
-
-(use-package dockerfile-mode
   :defer t)
 
 (use-package yaml-mode

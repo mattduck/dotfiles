@@ -34,6 +34,8 @@ byte-compiler where they come from. They have no effect at runtime.
 (declare-function exwm-randr-enable "exwm-randr")
 (declare-function exwm-workspace-rename-buffer "exwm-workspace")
 (declare-function eglot-current-server "eglot")
+(declare-function eglot-format-buffer "eglot")
+(declare-function eglot-managed-p "eglot")
 (declare-function eglot-uri-to-path "eglot")
 (declare-function eglot--TextDocumentPositionParams "eglot")
 (declare-function eglot--hover-info "eglot")
@@ -3410,13 +3412,24 @@ can put you on a character that isn't actually the start of the defun."
                   ("gj" . md/next-defun))))
 #+end_src
 
-* [[https://github.com/dominikh/go-mode.el][go-mode]]
+* go-ts-mode
+
+Built-in tree-sitter mode. Eglot is started so that gopls can format on save.
+
 #+BEGIN_SRC emacs-lisp
-(use-package go-mode
+(use-package go-ts-mode
+  :straight nil
+  :defer t
   :init
-  (defun md/go-mode-setup ()
-    (add-hook 'before-save-hook #'gofmt-before-save nil t))
-  :hook (go-mode . md/go-mode-setup))
+  (defun md/go-format-buffer ()
+    (when (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (eglot-format-buffer)))
+
+  (defun md/go-ts-mode-setup ()
+    (add-hook 'before-save-hook #'md/go-format-buffer nil t))
+
+  :hook ((go-ts-mode . md/go-ts-mode-setup)
+         (go-ts-mode . eglot-ensure)))
 #+END_SRC
 * [[https://github.com/davazp/graphql-mode][graphql-mode]]
 
@@ -3997,6 +4010,11 @@ that make use of the AST.
                '(python "https://github.com/tree-sitter/tree-sitter-python"))
 
   :custom
+  ;; Offers to install these grammars if they're missing. Keep this above
+  ;; `major-mode-remap-alist', which setting it also changes
+  (treesit-enabled-modes
+   '(dockerfile-ts-mode go-ts-mode go-mod-ts-mode go-work-ts-mode))
+
   (major-mode-remap-alist
    '((python-mode . python-ts-mode))
    "Introduced in Emacs 29, presumably to support treesitter")
@@ -4118,12 +4136,6 @@ myfunction`. This makes it easier to read."
 
 #+begin_src emacs-lisp
 (use-package php-mode
-  :defer t)
-#+end_src
-
-* dockerfile-mode
-#+begin_src emacs-lisp
-(use-package dockerfile-mode
   :defer t)
 #+end_src
 
