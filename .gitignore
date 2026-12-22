@@ -60,3 +60,7 @@ codex.symlink/*
 # (eg. the welcome message value is always incrementing). I rarely
 # change it, so ignore by default.
 config.symlink/pudb/pudb.cfg
+
+# Codex writes machine-specific paths and app state into its config, so
+# keep it local. codex.symlink/config.toml is the old path pointing here.
+codex.symlink-root/config.symlink.toml
