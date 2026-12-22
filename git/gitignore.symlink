@@ -258,3 +258,5 @@ pyrightconfig.json
 # Claude
 .claude
 .clawde
+# Plan files written by coding agents. Use `git add -f` to keep one.
+.agent-plans/
