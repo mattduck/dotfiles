@@ -69,6 +69,11 @@ use it to compile the file"
 (defun compat-string-width (STRING &optional FROM TO)
   (string-width STRING FROM TO))
 
+;; Don't scan every package for edits at startup. Edits saved inside Emacs are
+;; still noticed; after editing a package elsewhere, run
+;; `M-x straight-rebuild-package'.
+(setq straight-check-for-modifications '(check-on-save find-when-checking))
+
 (defvar straight-bootstrap-version)
 (let ((bootstrap-file
        (expand-file-name "straight/repos/straight.el/bootstrap.el" user-emacs-directory))
@@ -108,7 +113,9 @@ use it to compile the file"
   (use-package-minimum-reported-time 0.001)
 
   :config
-  (add-to-list 'use-package-keywords :md/bind t)
+  ;; This must come before :defer, or a deferred package gets no keys until it loads
+  (setq use-package-keywords
+        (use-package-list-insert :md/bind use-package-keywords :defer))
 
   (defun use-package-normalize/:md/bind (name keyword args)
     "Custom use-keyword :md/bind. I use this to provide something similar to ':bind',
@@ -144,28 +151,40 @@ a list like '(normal insert)'."
     "Handler for ':md/bind' use-package extension. See 'use-package-normalize/:md/bind' for full docs."
     (let ((body (use-package-process-keywords name rest
                   (use-package-plist-delete state :md/bind))))
-      (use-package-concat
-       `((with-eval-after-load ',name
-           ,@(mapcan
+      (let ((bindings-by-map
+             (mapcar
               (lambda (entry)
                 (let ((keymap (car (cadr entry)))
-                      (state (cdr (cadr entry)))
-                      (bindings (cddr entry)))
-                  (mapcar
-                   (lambda (binding)
-                     (let ((key (car binding))
-                           (val (if (and (boundp (cdr binding)) (keymapp (symbol-value (cdr binding))))
-                                    ;; Keymaps need to be vars without quotes
-                                    (cdr binding)
-                                  ;; But functions need to be quoted symbols
-                                  `(quote ,(cdr binding)))))
-                       ;; When state is provided, use evil-define-key. Otherwise fall back to bind-key.
-                       (if state
-                           `(evil-define-key ',state ,keymap (kbd ,key) ,val)
-                         `(bind-key ,key ,val ,keymap))))
-                   bindings)))
+                      (state (cdr (cadr entry))))
+                  (list
+                   keymap
+                   state
+                   (mapcar
+                    (lambda (binding)
+                      (let ((key (car binding))
+                            (val (if (and (boundp (cdr binding)) (keymapp (symbol-value (cdr binding))))
+                                     ;; Keymaps need to be vars without quotes
+                                     (cdr binding)
+                                   ;; But functions need to be quoted symbols
+                                   `(quote ,(cdr binding)))))
+                        ;; When state is provided, use evil-define-key. Otherwise fall back to bind-key.
+                        (if state
+                            `(evil-define-key ',state ,keymap (kbd ,key) ,val)
+                          `(bind-key ,key ,val ,keymap))))
+                    (cddr entry)))))
               args)))
-       body))))
+        (use-package-concat
+         ;; Bind straight away if the keymap already exists, eg. the leader map,
+         ;; so that keys work before a deferred package has loaded.
+         (mapcar (pcase-lambda (`(,keymap ,state ,forms))
+                   `(when (and (boundp ',keymap) ,(if state '(featurep 'evil) t))
+                      ,@forms))
+                 bindings-by-map)
+         body
+         ;; Bind after the package and its :config, so these take precedence
+         (mapcar (pcase-lambda (`(,_ ,_ ,forms))
+                   `(with-eval-after-load ',name ,@forms))
+                 bindings-by-map))))))
 
 ;; TODO: erroring on start, must be wrong format.
 ;;(add-to-list
@@ -1560,6 +1579,7 @@ and that's all I need."
          (org-mode . turn-on-auto-fill))
 
   :custom
+  (org-modules nil "Optional add-ons, mostly link types I don't use. ol-gnus alone pulls in most of Gnus")
   (org-src-window-setup 'current-window "When editing a src block, just use the current window instead of rearranging the frame")
   (org-indirect-buffer-display 'current-window "Similar to org-src-window-setup - I find this more intuitive")
   (org-edit-src-content-indentation 0 "Don't indent code in a src block. This way it's easier to edit inline in the org buffer")
@@ -1815,6 +1835,7 @@ delete-other-windows into a no-op, and then restore once the org function has ex
   :hook ((org-agenda-mode . md/evil-org-agenda-mode)))
 
 (use-package ox
+  :defer t
   :straight nil
   :custom
   (org-export-use-babel nil "Don't evaluate code as part of export. Actually part of ob-exp, I might want to split this out")
@@ -1823,6 +1844,7 @@ delete-other-windows into a no-op, and then restore once the org function has ex
   (org-export-with-sub-superscripts nil "Don't mess up things_with_underscores in html export"))
 
 (use-package ox-html
+  :defer t
   :straight nil
   :custom
   (org-html-validation-link nil "Don't link to the validation service in the HTML export")
@@ -2075,6 +2097,7 @@ delete-other-windows into a no-op, and then restore once the org function has ex
 (use-package org-fancy-priorities)
 
 (use-package ox-rss
+  :after (ox-publish)
   :demand t
   :config
   (when (fboundp 'org-rss-final-function)
@@ -2087,12 +2110,13 @@ delete-other-windows into a no-op, and then restore once the org function has ex
         ;;(indent-region (point-min) (point-max))
         (buffer-substring-no-properties (point-min) (point-max))))))
 
-(use-package ob-restclient)
+(use-package ob-restclient
+  :commands (org-babel-execute:restclient))
 
-(use-package ox-org :demand t :straight nil)
+(use-package ox-org :after (ox) :demand t :straight nil)
 
 (use-package org-mind-map
-  :demand t
+  :commands (org-mind-map-write md/org-mind-map-export)
   ;; includes my fix https://github.com/the-humanities/org-mind-map/pull/52
   :straight (:host github :repo "mattduck/org-mind-map")
   :load-path "/f/dotfiles/../emacs.default/non-elpa/org-mind-map"
@@ -2269,6 +2293,7 @@ some reason marginalia doesn't do by default."
   :init
   (defun md/list-applications ()
     "List applications installed in /usr/share. Linux only."
+    (require 'dash)
     (-map
      (lambda (item)
        (s-chop-suffix ".desktop" item))
@@ -2473,6 +2498,7 @@ consult-line-multi: call consult-line-multi to search all open project buffers"
   (xclip-mode 1))
 
 (use-package helpful
+  :defer t
   :after (eldoc evil)
   :init
   (defun md/help-at-point-dwim ()
@@ -2483,7 +2509,7 @@ eldoc integration. For emacs-lisp mode we use the helpful-at-point function."
     (interactive)
     (cond ((eq major-mode 'emacs-lisp-mode)
            (call-interactively 'helpful-at-point))
-          ((eglot-current-server)
+          ((and (featurep 'eglot) (eglot-current-server))
            (md/eglot-helpful))
           (t
            (call-interactively 'eldoc)
@@ -2502,6 +2528,7 @@ eldoc integration. For emacs-lisp mode we use the helpful-at-point function."
                   ("q" . md/quit-and-kill-window))))
 
 (use-package free-keys
+  :defer t
   :md/bind ((:map (help-map)
                ("@" . free-keys))))
 
@@ -2568,7 +2595,7 @@ slot/window-level thing, not buffer-level."
   ;; Explicit recipe: my local straight recipe repositories predate ghostel
   :straight (ghostel :type git :host github :repo "dakra/ghostel"
                      :files ("lisp/*.el" "etc"))
-  :demand t
+  :defer t
   :after (evil)
   :init
   (defun md/ghostel-mode-hook ()
@@ -2637,6 +2664,7 @@ that gets complicated"
   (ghostel-max-scrollback (* 10 1024 1024) "In bytes, roughly 10000 lines"))
 
 (use-package elfeed
+  :defer t
   :after (evil)
 
   :init
@@ -2939,6 +2967,8 @@ Can be re-evaluated and re-called to update faces interactively."
       (send-string-to-terminal seq)
       (setq md/terminal-cursor--last seq))))
 
+;; Faces that don't exist yet are skipped, so apply again once Magit loads
+(with-eval-after-load 'magit (md/terminal-theme-overrides))
 (md/terminal-theme-overrides)
 
 (use-package emacs
@@ -2977,16 +3007,17 @@ can put you on a character that isn't actually the start of the defun."
                   ("gj" . md/next-defun))))
 
 (use-package go-mode
-  :demand t
+  :defer t
   :config
   (progn
     (add-hook 'before-save-hook 'gofmt-before-save)))
 
-(use-package graphql-mode)
+(use-package graphql-mode
+  :defer t)
 
 (use-package git-commit
   :straight nil ;; part of the magit package, installed above
-  :demand t
+  :defer 1 ;; Load when idle, ready for commit messages opened by emacsclient
   :config
   (defun md/git-commit-setup ()
     "Basic setup for git-commit mode, eg. to set a fill column"
@@ -3179,7 +3210,6 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
                   ("C-k" . md/git-gutter-previous-hunk))))
 
 (use-package github-browse-file
-  :demand t
   :config
   (progn
     (setq github-browse-file-show-line-at-point t))
@@ -3187,13 +3217,25 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
         ("go" . github-browse-file)))
 
 (use-package treemacs
-  :demand t
+  :defer t
   :init
   (defun md/treemacs-mode-hook ()
     ;; Treemacs seems to use this by default, and I can't see a way to disable it via variables.
     (hl-line-mode -1)
     ;; Don't follow current buffers
     (treemacs-follow-mode -1))
+
+  (defun md/treemacs ()
+    "Setup some variables before running treemacs"
+    (interactive)
+    ;; Reduce the margin width to make better use of space.
+    (let ((left-margin-width 0))
+      (call-interactively 'treemacs)))
+
+  (defun md/treemacs-current-project ()
+    (interactive)
+    (call-interactively #'treemacs-add-and-display-current-project)
+    (call-interactively #'treemacs-collapse-other-projects))
 
   :hook ((treemacs-mode . md/treemacs-mode-hook))
 
@@ -3211,18 +3253,6 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
       (treemacs-create-icon :icon "" :fallback "  " :extensions '(tag-open))
       (treemacs-create-icon :icon "" :fallback "+ " :extensions '(tag-closed))))
 
-  (defun md/treemacs ()
-    "Setup some variables before running treemacs"
-    (interactive)
-    ;; Reduce the margin width to make better use of space.
-    (let ((left-margin-width 0))
-      (call-interactively 'treemacs)))
-
-  (defun md/treemacs-current-project ()
-    (interactive)
-    (call-interactively #'treemacs-add-and-display-current-project)
-    (call-interactively #'treemacs-collapse-other-projects))
-
   :md/bind ((:map (md/leader-map)
                   ("T" . md/treemacs)
                   ("jT" . md/treemacs-current-project))
@@ -3234,6 +3264,7 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
                   ("M-j" . treemacs-move-project-down))))
 
 (use-package magit
+  :defer t
   :init
 
   (defun md/send-emacs-ret ()
@@ -3286,6 +3317,9 @@ mode bindings"
 
 (use-package eglot
   :straight nil ;; Use the builtin version, don't download
+  :defer t
+  ;; These don't come with their own autoloads
+  :commands (eglot-shutdown md/eglot-rename-and-save md/eglot-helpful)
   :config
   ;; eldoc and flymake make too much noise -- disable by default.
   ;;
@@ -3426,7 +3460,8 @@ new code."
                   ("q" . md/quit-and-kill-window))))
 
 (use-package consult-eglot
-  :after (consult eglot)
+  :defer t
+  :commands (consult-eglot-symbols)
   :init
 
   (defun md/consult-eglot-xref-dwim ()
@@ -3511,7 +3546,8 @@ features, then I can get rid of this and just use xref."
   :bind (:map md/leader-map
               ("tr" . rainbow-mode)))
 
-(use-package terraform-mode)
+(use-package terraform-mode
+  :defer t)
 
 (use-package python
   :demand t
@@ -3571,11 +3607,14 @@ myfunction`. This makes it easier to read."
   (python-imenu-format-item-label-function #'md/python-imenu-format-item-label)
   (python-imenu-format-parent-item-label-function #'md/python-imenu-format-item-label))
 
-(use-package php-mode)
+(use-package php-mode
+  :defer t)
 
-(use-package dockerfile-mode)
+(use-package dockerfile-mode
+  :defer t)
 
-(use-package yaml-mode)
+(use-package yaml-mode
+  :defer t)
 
 (use-package web-mode
   :mode
@@ -3610,6 +3649,7 @@ myfunction`. This makes it easier to read."
                   ("gj" . markdown-next-visible-heading))))
 
 (use-package gptel
+  :defer t
   :init
 
   (defun md/gptel-same-window ()
@@ -3627,6 +3667,10 @@ so we wrap gptel and explicitly switch to the buffer."
     (when (and (buffer-file-name)
                (string-suffix-p ".gptel.org" (buffer-file-name)))
       (gptel-mode)))
+
+  (require 'comint) ;; for the face below
+  (add-hook 'org-mode-hook 'md/org-mode-gptel-hook)
+  (font-lock-add-keywords 'org-mode '(("^-\\{5,\\}" (0 'comint-highlight-prompt))))
 
   (defun md/gptel-goto-next ()
     "Move to the next line that matches the horizontal rule we're using as a chat
@@ -3740,6 +3784,7 @@ removed.
 
 TBD on how well this works."
     (interactive)
+    (require 'gptel-context)
     (setq gptel-context--alist nil)
     (gptel-context-remove)
     (message "Removed all gptel context"))
@@ -3747,6 +3792,7 @@ TBD on how well this works."
   (defun md/gptel-context-dwim ()
     "Add context. gptel provides an add dwim function but I don't like how it behaves."
     (interactive)
+    (require 'gptel-context)
     (cond
      ;; If the region is active
      ((use-region-p)
@@ -3766,6 +3812,7 @@ TBD on how well this works."
     "Gptel provides a rewrite feature, but it makes you interact with it through the menu
 to accept/reject changes, and I just want something simple that rewrites the region."
     (interactive)
+    (require 'gptel)
     (if (use-region-p)
         (let ((bounds (cons (region-beginning) (region-end))))
           (gptel-request
@@ -3812,6 +3859,7 @@ accidentally calling it in buffers that I don't want to share."
     "Insert a topic and properties. Generally I only plan to use gptel for org
 buffers that have this set"
     (interactive)
+    (require 'gptel-org)
     ;; Rather than calling gptel-org-set-topic, which is always interactive,
     ;; we just insert the org property directly.
     (org-set-property
@@ -3827,9 +3875,6 @@ buffers that have this set"
     ;; if I want to use something different to default.
     (call-interactively 'gptel-org-set-properties))
 
-  :config
-  (add-hook 'org-mode-hook 'md/org-mode-gptel-hook)
-  (font-lock-add-keywords 'org-mode '(("^-\\{5,\\}" (0 'comint-highlight-prompt))))
 
   :custom
   (gptel-default-mode 'org-mode "Use org in the chat buffer")

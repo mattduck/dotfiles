@@ -35,6 +35,10 @@
   (md/dotfiles-compile-early)
   (md/dotfiles-compile))
 
+(setq gc-cons-threshold (* 512 1024 1024))
+(add-hook 'emacs-startup-hook
+          (lambda () (setq gc-cons-threshold (* 32 1024 1024))))
+
 (setq package-enable-at-startup nil)
 
 (defun md/exwm-file-enable ()

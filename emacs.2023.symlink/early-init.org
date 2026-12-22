@@ -52,6 +52,17 @@ I won't be able to edit the config easily.
   (md/dotfiles-compile))
 #+end_src
 
+* Garbage collection
+
+The default threshold (800KB) means dozens of collections during startup. Don't
+collect much at all until startup has finished, then settle on 32MB.
+
+#+begin_src emacs-lisp
+(setq gc-cons-threshold (* 512 1024 1024))
+(add-hook 'emacs-startup-hook
+          (lambda () (setq gc-cons-threshold (* 32 1024 1024))))
+#+end_src
+
 * Straight package manager
 
 The straight docs recommend disabling this in early init:
