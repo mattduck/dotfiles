@@ -28,3 +28,13 @@ function ,which-function {
     declare -F "$@"
     shopt -u extdebug
 }
+
+# Use basic ANSI colours for Codex, matching clawde.
+function ,codex {
+    COLORTERM=ansi TERM=xterm command codex "$@"
+}
+
+# Run Claude through clawde.
+function ,claude {
+    command clawde "$@"
+}
