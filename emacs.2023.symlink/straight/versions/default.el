@@ -20,7 +20,7 @@
  ("goto-chg" . "72f556524b88e9d30dc7fc5b0dc32078c166fda7")
  ("gptel" . "8be3336b62cbe741de2125c76c757b17c641a3c7")
  ("graphql-mode" . "64b8ba6faf85d0581c500fcd8c6042064e76c935")
- ("helpful" . "94c25337b2de2f9da60914a7c0c6cca9584c0231")
+ ("helpful" . "03756fa6ad4dcca5e0920622b1ee3f70abfc4e39")
  ("ht.el" . "1c49aad1c820c86f7ee35bf9fff8429502f60fef")
  ("llama" . "6850d0c91b629da14fdff2300c222289d1a0029a")
  ("magit" . "746581def259baf8755522d11e5485363d5bb14f")
