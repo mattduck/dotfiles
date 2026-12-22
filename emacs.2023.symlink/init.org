@@ -2599,8 +2599,10 @@ some reason marginalia doesn't do by default."
          ((marginalia--buffer-file buffer) :truncate -0.5 :face 'marginalia-file-name)))))
 
   :config
-  (add-to-list 'marginalia-annotator-registry
-               '(buffer md/marginalia-annotate-buffer builtin none))
+  ;; project-buffer is the category used by `project-switch-to-buffer'.
+  (dolist (category '(buffer project-buffer))
+    (add-to-list 'marginalia-annotators
+                 `(,category md/marginalia-annotate-buffer builtin none)))
   (marginalia-mode 1)
   :custom
   (marginalia-field-width 160 "Increase the width from 80 to see more info"))
@@ -3330,7 +3332,6 @@ Can be re-evaluated and re-called to update faces interactively."
 
     ;; Consult
     (md/terminal-theme-set 'consult-line-number :foreground "brightblack")
-    (md/terminal-theme-set 'consult-separator :foreground "brightblack")
     (md/terminal-theme-set 'consult-help :foreground "brightblack")
 
     ;; Marginalia
