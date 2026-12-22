@@ -154,9 +154,14 @@ attempt to wrap lines yourself — the LLM cannot reliably wrap text.
 1. Compose your draft commit message with NO attempt at wrapping —
    just write natural-length lines.
 
-2. Reset and commit in one go:
+2. Reset, then wrap and commit. Run these as two separate commands —
+   keeping them apart is what lets the permission rules pin the commit
+   pipeline exactly:
    ```bash
-   git reset --soft <merge-base> && ,wrap-message <<'DRAFT' | git commit -F -
+   git reset --soft <merge-base>
+   ```
+   ```bash
+   ,wrap-message <<'DRAFT' | git commit -F -
    your message here
    DRAFT
    ```
