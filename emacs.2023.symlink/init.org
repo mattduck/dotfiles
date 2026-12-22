@@ -20,6 +20,50 @@ theme. Connect to it with ~emacsclient -s term -nw~.
 
 #+END_SRC
 
+** Byte-compiler declarations
+
+Most packages aren't loaded when this file is compiled, and many of my
+functions are defined inside ~use-package~ forms. These declarations tell the
+byte-compiler where they come from. They have no effect at runtime.
+
+#+BEGIN_SRC emacs-lisp
+(defvar exwm-randr-workspace-monitor-plist)
+
+(declare-function exwm-randr-enable "exwm-randr")
+(declare-function exwm-workspace-rename-buffer "exwm-workspace")
+(declare-function eglot-current-server "eglot")
+(declare-function eglot-uri-to-path "eglot")
+(declare-function eglot--TextDocumentPositionParams "eglot")
+(declare-function eglot--hover-info "eglot")
+(declare-function eglot--lsp-position-to-point "eglot")
+(declare-function jsonrpc-request "jsonrpc")
+(declare-function jsonrpc--log-event "jsonrpc")
+(declare-function ghostel-send-key "ghostel")
+(declare-function ghostel-send-string "ghostel")
+(declare-function global-git-commit-mode "git-commit")
+(declare-function gptel-request "gptel")
+(declare-function gptel-prompt-prefix-string "gptel")
+(declare-function gptel-response-prefix-string "gptel")
+(declare-function gptel-context-remove "gptel-context")
+(declare-function gptel-context--add-region "gptel-context")
+(declare-function markdown-syntax-propertize "markdown-mode")
+(declare-function markdown-syntax-propertize-extend-region "markdown-mode")
+(declare-function markdown-font-lock-extend-region-function "markdown-mode")
+(declare-function markdown-fontify-code-block-natively "markdown-mode")
+(declare-function LaTeX-narrow-to-environment "latex")
+(declare-function restclient-narrow-to-current "restclient")
+(declare-function org-mind-map-write-named "org-mind-map")
+(declare-function treemacs-collapse-other-projects "treemacs")
+(declare-function treemacs-follow-mode "treemacs-follow-mode")
+(declare-function treemacs--propagate-new-icons "treemacs-icons")
+(declare-function md/eglot-helpful-mode "init")
+(declare-function md/eglot-get-hover-info "init")
+(declare-function md/eglot-get-full-definition "init")
+(declare-function md/find-symbol-in-external-file "init")
+(declare-function md/find-symbol-in-symbols "init")
+(declare-function md/eglot--fetch-code-snippet "init")
+#+END_SRC
+
 ** Keymaps
 
 I use a custom keymap for leader bindings, which we create early as lots of
@@ -87,7 +131,7 @@ able to configure monitors, even if something breaks later in the file.
          (completing-read "Resolution: " '("2048x1080" "1920x1080" "2560x1440"))
          "--primary"
          "--output" default-output "--off")
-        (setq exwm-randr-workspace-output-plist (list 0 (match-string 1)))))))
+        (setq exwm-randr-workspace-monitor-plist (list 0 (match-string 1)))))))
 
 (defun md/exwm-display-mirror ()
   "Mirror display"
@@ -106,7 +150,7 @@ able to configure monitors, even if something breaks later in the file.
          "xrandr" nil nil nil
          "--output" default-output "--auto" "--primary"
          "--output" (match-string 1) "--auto" "--same-as" default-output)
-        (setq exwm-randr-workspace-output-plist (list 0 default-output))))))
+        (setq exwm-randr-workspace-monitor-plist (list 0 default-output))))))
 
 #+END_SRC
 
@@ -194,26 +238,28 @@ docstring below.
         (use-package-list-insert :md/bind use-package-keywords :defer))
 
   (defun use-package-normalize/:md/bind (name keyword args)
-    "Custom use-keyword :md/bind. I use this to provide something similar to ':bind',
-but with additional two features that I miss from the default implementation:
+    "Custom use-package keyword :md/bind.
+I use this to provide something similar to `:bind', but with two
+additional features that I miss from the default implementation:
 
-1. Integration with 'evil-define-key', so I can extend the keymap declaration
-   to specify one or more evil states that the binding should apply to.
+1. Integration with `evil-define-key', so I can extend the keymap
+   declaration to specify one or more evil states that the binding
+   should apply to.
 
-2. The ability to detect keymaps that aren't defined as prefix commands. This
-   allows me to define a binding to a keymap variable, eg. maybe I want '<leader>h'
-   to trigger 'help-map'. This fails using the default ':bind', meaning that I
-   have to fall back to calling 'bind-key' manually if I want to assign a
-   prefix.
+2. The ability to detect keymaps that aren't defined as prefix
+   commands. This allows me to define a binding to a keymap
+   variable, eg. maybe I want \"<leader>h\" to trigger `help-map'.
+   This fails using the default `:bind', meaning that I have to fall
+   back to calling `bind-key' manually if I want to assign a prefix.
 
-The expected form is slightly different to 'bind':
+The expected form is slightly different to `bind':
 
 ((:map (KEYMAP . STATE) (KEY . FUNC) (KEY . FUNC) ...)
  (:map (KEYMAP . STATE) (KEY . FUNC) (KEY . FUNC) ...) ...)
 
-STATE is the evil state. It can be nil or omitted entirely. If given, it should be an
-argument suitable for passing to 'evil-define-key' -- meaning a symbol like 'normal', or
-a list like '(normal insert)'."
+STATE is the evil state. It can be nil or omitted entirely. If given,
+it should be an argument suitable for passing to `evil-define-key' --
+meaning a symbol like `normal', or a list like (normal insert)."
     (setq args (car args))
     (unless (listp args)
       (use-package-error ":md/bind expects ((:map (MAP . STATE) (KEY . FUNC) ..) ..)"))
@@ -224,7 +270,8 @@ a list like '(normal insert)'."
         (use-package-error ":md/bind expects ((:map (MAP . STATE) (KEY . FUNC) ..) ..)"))))
 
   (defun use-package-handler/:md/bind (name _keyword args rest state)
-    "Handler for ':md/bind' use-package extension. See 'use-package-normalize/:md/bind' for full docs."
+    "Handler for the `:md/bind' use-package extension.
+See `use-package-normalize/:md/bind' for full docs."
     (let ((body (use-package-process-keywords name rest
                   (use-package-plist-delete state :md/bind))))
       (let ((bindings-by-map
@@ -416,10 +463,11 @@ eg. the ~s~ library dependency).
   :init
 
   (defmacro md/with-widened-buffer (buffer-or-name &rest body)
-    "Widen the given BUFFER-OR-NAME, execute BODY in the context of your current buffer, and restore restrictions on the given buffer.
+    "Widen BUFFER-OR-NAME and execute BODY in the current buffer.
+The restrictions on BUFFER-OR-NAME are restored afterwards.
 
-This allows the calling code to not have to worry about manually handling
-narrowed vs widened state."
+This allows the calling code to not have to worry about manually
+handling narrowed vs widened state."
     (let ((orig-buffer (gensym "orig-buffer")))
       `(let ((,orig-buffer (current-buffer)))
          (with-current-buffer ,buffer-or-name
@@ -432,8 +480,8 @@ narrowed vs widened state."
   (defun md/find-file-buffer (path)
     "Get or create a buffer visiting PATH without affecting current windows.
 
-This is useful in situations where you have functions that accept a buffer object but you
-only have the file path."
+This is useful in situations where you have functions that accept a
+buffer object but you only have the file path."
     (save-window-excursion
       (find-file path)
       (current-buffer)))
@@ -534,7 +582,8 @@ echos results in the minibuffer. Only works on linux."
     (set-face-attribute 'default nil :height (- (face-attribute 'default :height) 6)))
 
   (defun md/remove-file-and-buffer ()
-    "Kill the current buffer and delete the file it's visiting (calling `git rm` if appropriate)."
+    "Kill the current buffer and delete the file it's visiting.
+Calls `git rm` if appropriate."
     (interactive)
     (let ((filename (buffer-file-name)))
       (when
@@ -548,7 +597,8 @@ echos results in the minibuffer. Only works on linux."
             (kill-buffer))))))
 
   (defun md/rename-file-and-buffer ()
-    "Rename the current buffer and the file its visiting (calling `git mv` if appropriate)."
+    "Rename the current buffer and the file it's visiting.
+Calls `git mv` if appropriate."
     (interactive)
     (let ((filename (buffer-file-name)))
       (if (not (and filename (file-exists-p filename)))
@@ -561,7 +611,8 @@ echos results in the minibuffer. Only works on linux."
             (set-visited-file-name new-name t t)))))))
 
   (defun md/expand-newlines ()
-    "Replace \n characters with an actual newline. Useful for making traceback strings readable."
+    "Replace \n characters with an actual newline.
+Useful for making traceback strings readable."
     (interactive)
     (funcall-interactively 'replace-string "\\n" "
  " nil (region-beginning) (region-end)))
@@ -595,7 +646,7 @@ for ages and it seems to work."
       (md/save-if-not-remote)))
 
   (defun md/quit-and-kill-window ()
-    "Wrapper around quit-window that always kills the buffer instead of just hiding it."
+    "Wrapper around `quit-window' that always kills the buffer."
     (interactive)
     (quit-window t))
 
@@ -636,17 +687,17 @@ for ages and it seems to work."
 
   (defconst md/scratch-file-elisp "~/.emacs-scratch.el")
   (defun md/scratch-open-file-elisp ()
-    "Open a persistent emacs-lisp 'scratch' file in my home directory. "
+    "Open a persistent emacs-lisp scratch file in my home directory."
     (interactive)
     (find-file md/scratch-file-elisp))
 
   (defun md/scratch-open-file-org ()
-    "Open a persistent org 'scratch' file in my home directory. "
+    "Open a persistent org scratch file in my home directory."
     (interactive)
     (find-file md/scratch-file-org))
 
   (defun md/toggle-window-dedicated ()
-    "Use set-window-dedicated-p to toggle between a dedicated and non-dedicated window.
+    "Toggle whether the selected window is dedicated.
 
     Dedicated windows are fixed to displaying the current buffer."
     (interactive)
@@ -706,7 +757,8 @@ over any existing rules with the same match pattern."
        (setq display-buffer-alist original-display-buffer-alist))))
 
 (defun md/display-buffer-in-overlay-margin (buffer _alist)
-  "Display BUFFER as an overlay instead of a window. To be called in display buffer alist config"
+  "Display BUFFER as an overlay instead of a window.
+To be called in display buffer alist config."
   (md/do-display-buffer-in-overlay-margin buffer)
   ;; Return nil to signal that we didn't use a regular window for display.
   ;; Return 'display-buffer-no-window to prevent displaying the buffer in a window.
@@ -1290,6 +1342,7 @@ and tmux.
                  See https://github.com/mattduck/splitscreen"
     :init-value 1 ; enable by default
     :global 1
+    :group 'convenience
     :keymap splitscreen/mode-map)
 
   :md/bind ((:map (splitscreen/mode-map)
@@ -1367,29 +1420,31 @@ Base org configuration that doesn't depend on evil.
         (goto-char timestamp-start))))
 
   (defun md/org-narrow-next ()
-    "Show a narrowed view of the next org node in the buffer. Can be used to cycle through nodes one by one."
+    "Show a narrowed view of the next org node in the buffer.
+Can be used to cycle through nodes one by one."
     (interactive)
     (when (org-buffer-narrowed-p)
       (widen))
     (call-interactively 'org-next-visible-heading)
     (org-narrow-to-subtree)
     (outline-hide-subtree)
-    (org-show-entry)
-    (org-show-children))
+    (org-fold-show-entry)
+    (org-fold-show-children))
 
   (defun md/org-narrow-prev ()
-    "Show a narrowed view of the previous org node in the buffer. Can be used to cycle through nodes one by one."
+    "Show a narrowed view of the previous org node in the buffer.
+Can be used to cycle through nodes one by one."
     (interactive)
     (when (org-buffer-narrowed-p)
       (widen))
     (call-interactively 'org-previous-visible-heading)
     (org-narrow-to-subtree)
     (outline-hide-subtree)
-    (org-show-entry)
-    (org-show-children))
+    (org-fold-show-entry)
+    (org-fold-show-children))
 
   (defconst md/org-review-property "LAST_REVIEWED"
-    "I use this in a few places to keep track of when I lasted reviewed particular headlines")
+    "Property recording when I last reviewed a particular headline.")
 
   (defun md/org-review ()
     "Set the LAST_REVIEWED property to the current date/time"
@@ -1476,7 +1531,7 @@ Searches across all Org agenda files."
              (setq found t)
              (setq found-buffer (current-buffer))
              (setq found-point (point))
-             (org-show-entry) ;; Reveal entry in case it's folded
+             (org-fold-show-entry) ;; Reveal entry in case it's folded
              (message "Found ticket ID %s" ticket-id)))
          (format "+TICKET=\"%s\"" ticket-id) ;; Match entries with TICKET property equal to ticket-id
          'agenda) ;; Search within all agenda files
@@ -1545,7 +1600,7 @@ Searches across all Org agenda files."
                                       (cdr (assoc (substring-no-properties cand)
                                                   ticket-alist))))))
             (funcall state loc :done)
-            (org-show-entry)
+            (org-fold-show-entry)
             (org-reveal))))))
 
   (defun md/org-list-timestamps ()
@@ -1626,16 +1681,17 @@ hopefully those are high enough to never be an issue."
   (defun md/org-link-sync ()
     "Sync an org-link to show the target headline as the contents.
 
-When the cursor is on an org-link that uses the ID type, lookup the current state of the linked
-headline, and replace the link contents with the current headline value.
+When the cursor is on an org-link that uses the ID type, lookup the
+current state of the linked headline, and replace the link contents
+with the current headline value.
 
 For example, an \"outdated\" link like this:
 
-    [[id:3C5473CB-3DCF-4A9B-9387-750730DAEB7B][My link contents description]]
+    [[id:3C5473CB][My link contents description]]
 
 Might be replaced by an up-to-date link like this:
 
-    [[id:3C5473CB-3DCF-4A9B-9387-750730DAEB7B][DONE [#A] The current description of the headline]]"
+    [[id:3C5473CB][DONE [#A] The current headline]]"
     (interactive)
     (let* ((link-context (org-element-context))
            (type (org-element-property :type link-context))
@@ -1671,34 +1727,35 @@ function updates the state of a ID link to be in sync with the target heading."
   (add-hook 'org-ctrl-c-ctrl-c-hook 'md/org-ctrl-c-ctrl-c)
 
   (defun md/org-toggle-link-display ()
-    "Call org-toggle-link-display and ensure any links in current buffer are redrawn.
+    "Call `org-toggle-link-display' and ensure links are redrawn.
 
-By default, org-toggle-link-display does not force any kind of redraw of the
-links in the buffer. AFAICT this /does/ happen by accident if you call it via
-M-x - I don't know if that's universal by it does happen for me, I assume because
-of the focus switch away from the original buffer to the vertico/helm buffer and then back."
+By default, `org-toggle-link-display' does not force any kind of redraw
+of the links in the buffer. AFAICT this /does/ happen by accident if
+you call it via \\[execute-extended-command] - I don't know if that's
+universal but it does happen for me, I assume because of the focus
+switch away from the original buffer to the vertico/helm buffer and
+then back."
     (interactive)
     (org-toggle-link-display)
     (org-restart-font-lock))
 
-  (defadvice org-list-struct-fix-box (around ignore last activate)
-    "Turn org-list-struct-fix-box into a no-op.
-
-[2023-08-23]: By default, if an org list item is checked using the square-bracket
-syntax [X], then org will look for a parent checkbox, and if all child items are
-checked, it will set [X] on the parent too. This isn't how I personally use
-child items -- I'll often use child checkboxes as subtasks, but it's almost
-never an exhaustive list of everything that has to be done to close out the
-parent -- and so I'd prefer to just control the parent checkbox state manually, or ideally to opt-in to this
-behaviour by using a syntax similar to [/], which is used to show the count
-of completed children.
-
-AFAICT org-mode doesn't provide a way to customise this behaviour, /but/ the
-behaviour all seems to be implemented in 'org-list-struct-fix-box'. And so I'm
-trying something out by turning it into a no-op. It seems to work nicely initially,
-but I won't be surprised if it causes an issue at some point because it's very
-hacky."
-    nil)
+  ;; Turn `org-list-struct-fix-box' into a no-op.
+  ;;
+  ;; [2023-08-23]: By default, if an org list item is checked using the square-bracket
+  ;; syntax [X], then org will look for a parent checkbox, and if all child items are
+  ;; checked, it will set [X] on the parent too. This isn't how I personally use
+  ;; child items -- I'll often use child checkboxes as subtasks, but it's almost
+  ;; never an exhaustive list of everything that has to be done to close out the
+  ;; parent -- and so I'd prefer to just control the parent checkbox state manually, or ideally to opt-in to this
+  ;; behaviour by using a syntax similar to [/], which is used to show the count
+  ;; of completed children.
+  ;;
+  ;; AFAICT org-mode doesn't provide a way to customise this behaviour, /but/ the
+  ;; behaviour all seems to be implemented in 'org-list-struct-fix-box'. And so I'm
+  ;; trying something out by turning it into a no-op. It seems to work nicely initially,
+  ;; but I won't be surprised if it causes an issue at some point because it's very
+  ;; hacky.
+  (advice-add 'org-list-struct-fix-box :override #'ignore)
 
   ;; Another small org list / checkbox change here: add basic support for customising the
   ;; face for done '[X]' checkbox items.
@@ -1806,17 +1863,17 @@ Base org configuration that /does/ depend on evil. I define a minor-mode with
 some vim-like org-mode bindings.
 
 #+begin_src emacs-lisp
+(define-minor-mode md/evil-org-mode
+  "Buffer local minor mode for evil-org"
+  :init-value nil
+  :lighter " EvilOrg"
+  :keymap (make-sparse-keymap) ; defines md/evil-org-mode-map
+  :group 'md/evil-org)
+
 (use-package org
   :after (evil)
 
   :init
-  (define-minor-mode md/evil-org-mode
-    "Buffer local minor mode for evil-org"
-    :init-value nil
-    :lighter " EvilOrg"
-    :keymap (make-sparse-keymap) ; defines md/evil-org-mode-map
-    :group 'md/evil-org)
-
   (defun md/org-hook ()
     "Some behaviour overrides for org-mode"
 
@@ -1895,17 +1952,17 @@ Agenda-specific configuration, bindings etc. I configure my agenda and org todo
 keywords in a separate private file - I need to move that into here sometime.
 
 #+begin_src emacs-lisp
+(define-minor-mode md/evil-org-agenda-mode
+  "Buffer local minor mode for evil-org-agenda"
+  :init-value nil
+  :lighter " EvilOrgAgenda"
+  :keymap (make-sparse-keymap) ; defines md/evil-org-agenda-mode-map
+  :group 'md/evil-org-agenda)
+
 (use-package org
   :after (evil)
 
   :init
-  (define-minor-mode md/evil-org-agenda-mode
-    "Buffer local minor mode for evil-org-agenda"
-    :init-value nil
-    :lighter " EvilOrgAgenda"
-    :keymap (make-sparse-keymap) ; defines md/evil-org-agenda-mode-map
-    :group 'md/evil-org-agenda)
-
   (defun md/org-agenda-todo ()
     "Wrap org-agenda-todo but always use the prefix. Saves me pressing C-u."
     (interactive)
@@ -1913,13 +1970,13 @@ keywords in a separate private file - I need to move that into here sometime.
     (call-interactively 'org-agenda-todo))
 
   (defun md/org-agenda-toggle-flag-tag ()
-    "Toggle a tag named 'flag' for the current agenda entry.
+    "Toggle a tag named \"flag\" for the current agenda entry.
 
 Implementation largely copied from org-agenda-toggle-archive-tag."
     (interactive)
     (org-agenda-check-no-diary)
     (org-agenda-maybe-loop
-     #'org-agenda-toggle-flag-tag nil nil nil
+     #'md/org-agenda-toggle-flag-tag nil nil nil
      (let* ((hdmarker (or (org-get-at-bol 'org-hd-marker)
                           (org-agenda-error)))
             (buffer (marker-buffer hdmarker))
@@ -1941,8 +1998,8 @@ Implementation largely copied from org-agenda-toggle-archive-tag."
          (beginning-of-line 1)))))
 
   (defun md/org-agenda-refile-no-update ()
-    "By default org-agenda-refile refreshes the agenda buffer, which adds latency. I generally
-don't want this."
+    "Like `org-agenda-refile', but without refreshing the agenda buffer.
+Refreshing adds latency, and I generally don't want it."
     (interactive)
     (org-agenda-refile nil nil t))
 
@@ -1962,7 +2019,8 @@ it happens inside (org-agenda-get-restriction-and-command) with an inlined call
 to (delete-other-windows). This is a quite a long function, and isn't something
 that I want to inline and redefine myself. So instead we have this hacky
 dual-advice approach: this advice will create temporary advice to turn
-delete-other-windows into a no-op, and then restore once the org function has exited."
+delete-other-windows into a no-op, and then restore once the org
+function has exited."
     (advice-add 'delete-other-windows :override
                 'ignore
                 '((name . "ignore")))
@@ -2411,7 +2469,7 @@ not indented with leading whitespace, which is fine.
         (insert current-buffer-contents)
         (goto-char (point-min))
         (org-mode)
-        (org-align-all-tags)
+        (org-align-tags t)
         (org-element-map (org-element-parse-buffer 'object nil) 'headline
           (lambda (elem)
             (goto-char (+ (org-element-property :begin elem) buffer-offset))
@@ -2479,7 +2537,6 @@ rather than 4.
   With prefix P, don't widen, just narrow even if buffer
   is already narrowed."
     (interactive "P")
-    (declare (interactive-only))
     (cond ((and (buffer-narrowed-p) (not p))
            (progn
              (when
@@ -2604,8 +2661,8 @@ style allows you to use wildcards for file completion and partial paths, e.g.,
   (defun md/marginalia-annotate-buffer (cand)
     "My version of annotations for buffers. Includeds the project name, which for
 some reason marginalia doesn't do by default."
-    (when-let (buffer (get-buffer cand))
-      (let ((project-name (when-let ((project (project-current nil (buffer-local-value 'default-directory buffer))))
+    (when-let* ((buffer (get-buffer cand)))
+      (let ((project-name (when-let* ((project (project-current nil (buffer-local-value 'default-directory buffer))))
                             (file-name-nondirectory (directory-file-name (project-root project))))))
         (marginalia--fields
          (project-name :face 'marginalia-symbol :truncate 30)
@@ -2667,7 +2724,9 @@ example, a buffer-switching command similar to
                        (ring-elements (evil--jumps-get-window-jump-list))))))
 
   (defun md/consult-diff-hunks-git-command (git-command-string)
-    "Use consult read to jump between all current diff hunks with preview. Disclaimer -- seems to work but written quickly with GPT."
+    "Jump between all current diff hunks with preview, using consult.
+GIT-COMMAND-STRING is the git command that produces the diff.
+Disclaimer -- seems to work but written quickly with GPT."
     (let* ((vertico-sort-function nil)
            (git-root (vc-root-dir))
            (diff-output (shell-command-to-string git-command-string))
@@ -2752,8 +2811,9 @@ project: search the project.
 
 dir: search only the current directory.
 
-python packages: choose a python module directory or file, and search within that. This is useful
-as I don't see a way to reliably/efficiently achieve the same thing with pyright.
+python packages: choose a python module directory or file, and search
+within that. This is useful as I don't see a way to reliably and
+efficiently achieve the same thing with pyright.
 
 consult-line-multi: call consult-line-multi to search all open project buffers"
     (interactive)
@@ -2778,7 +2838,7 @@ consult-line-multi: call consult-line-multi to search all open project buffers"
              (message "Selected item does not exist or is not accessible"))))))))
 
   (defun md/consult-find-dwim ()
-    "Like md/consult-ripgrep-dwim, but the actions are finding files rather than grepping"
+    "Like `md/consult-ripgrep-dwim', but for finding files."
     (interactive)
     (let* ((choices '("project" "dir" "python packages"))
            (selection (completing-read "Select find type: " choices nil t)))
@@ -2923,8 +2983,8 @@ similar way to vim tabs.
     (set-register (eyebrowse--get 'current-slot) nil))
 
   (defun md/eyebrowse-status (fn &rest args)
-    "Advice for eyebrowse functions, to message the current eyebrowse status
-in the echo area. I prefer to this putting it in the mode-line, because eyebrowse is a
+    "Advice to message the eyebrowse status after calling FN with ARGS.
+I prefer this to putting it in the mode-line, because eyebrowse is a
 slot/window-level thing, not buffer-level."
     (apply fn args)
     (message (format "%s" (eyebrowse-mode-line-indicator))))
@@ -2981,7 +3041,7 @@ also return the output of the command but for long-running stuff
 that gets complicated"
     (with-current-buffer buffer-name
       (ghostel-send-key "u" "ctrl")
-      (sleep-for 0 200) ;; allow line to clear
+      (sleep-for 0.2) ;; allow line to clear
       (ghostel-send-string command)
       (ghostel-send-key "return")))
 
@@ -3479,6 +3539,8 @@ Also adding ~md/git-gutter-auto-diff-mode~, to use the ~git-gutter:popup-hunk~
 feature to automatically show the diff buffer when you're on a hunk.
 
 #+begin_src emacs-lisp
+(defvar-local md/git-history-file-name nil)
+
 (use-package git-gutter
   :demand t
   :init
@@ -3523,8 +3585,6 @@ feature to automatically show the diff buffer when you're on a hunk.
       (if backend
           (vc-call-backend backend 'root file-path)
         (error "No version control for this file"))))
-
-  (defvar-local md/git-history-file-name nil)
 
   (defun md/git-file-history ()
     "Show a consult list of the git log history for the current file.
@@ -3572,7 +3632,7 @@ git-gutter to show which lines were added/changed/removed."
                                     (md/do-git-file-history commit-hash file relative-file original-mode action original-point))))))))
 
   (defun md/do-git-file-history (commit-hash file relative-file original-mode action original-point)
-    "Open or preview the file content for COMMIT-HASH using RELATIVE-FILE and ORIGINAL-MODE.
+    "Open or preview RELATIVE-FILE as of COMMIT-HASH, in ORIGINAL-MODE.
 Restores the cursor as close as possible to the ORIGINAL-POINT."
     (let* ((buffer-name
             (if (eq action 'preview)
@@ -3800,7 +3860,7 @@ existing emacs features. Also seems to require less configuration.
 
   ;; Changes supposed to help with performance
   (fset #'jsonrpc--log-event #'ignore)
-  (setq eglot-events-buffer-size 0)
+  (setq eglot-events-buffer-config '(:size 0 :format full))
 
   ;; [2024-10-27] Eglot hard-codes calling this function on eldoc symbol hover,
   ;; to highlight the current symbol with eglot-highlight-symbol-face. I don't
@@ -3810,14 +3870,15 @@ existing emacs features. Also seems to require less configuration.
 
   ;; TODO: these functions are very rough atm, needs some work
   (define-derived-mode md/eglot-helpful-mode special-mode "Eglot-Helpful"
-    "Major mode for displaying Eglot information about a symbol. Similar to help/helpful,
-but for elgot rather than emacs lisp"
+    "Major mode for displaying Eglot information about a symbol.
+Similar to help/helpful, but for eglot rather than emacs lisp."
     (read-only-mode 1))
 
   (defun md/eglot-helpful ()
-    "Display information about the symbol at point in a buffer named '*eglot-helpful*', and switch to it."
+    "Display information about the symbol at point, and switch to it.
+The information is shown in a buffer named \"*eglot-help*\"."
     (interactive)
-    (if-let ((server (eglot-current-server))
+    (if-let* ((server (eglot-current-server))
              (symbol-name (thing-at-point 'symbol t))
              (original-buffer (current-buffer)))  ;; Store the original buffer
         (with-current-buffer (get-buffer-create "*eglot-help*")
@@ -3842,8 +3903,9 @@ but for elgot rather than emacs lisp"
                  "No active Eglot server for the current buffer."))))
 
   (defun md/eglot-get-hover-info ()
-    "Get hover information for the symbol at point using Eglot and return it as a propertized string."
-    (when-let ((server (eglot-current-server)))
+    "Return Eglot hover information for the symbol at point.
+The result is a propertized string."
+    (when-let* ((server (eglot-current-server)))
       (let* ((hover-info (jsonrpc-request server :textDocument/hover
                                           (eglot--TextDocumentPositionParams)))
              (contents (plist-get hover-info :contents))
@@ -3853,7 +3915,8 @@ but for elgot rather than emacs lisp"
           "No hover information available."))))
 
   (defun md/eglot-get-full-definition ()
-    "Get the full definition range for the symbol at point using `textDocument/definition` and `textDocument/documentSymbol`."
+    "Get the full definition of the symbol at point.
+Uses `textDocument/definition` and `textDocument/documentSymbol`."
     (when-let* ((server (eglot-current-server))
                 (symbol-name (thing-at-point 'symbol t))
                 ;; Step 1: Get the definition location of the symbol at point
@@ -3867,15 +3930,15 @@ but for elgot rather than emacs lisp"
         (_ (message "No definition found for symbol: %s" symbol-name)))))
 
   (defun md/find-symbol-in-external-file (symbol-name uri)
-    "Find SYMBOL-NAME in the external file specified by URI and return its full definition range."
-    (let ((server (eglot-current-server))
+    "Return the full definition of SYMBOL-NAME in the file at URI."
+    (let* ((server (eglot-current-server))
           (document-symbols (jsonrpc-request server :textDocument/documentSymbol
                                              `(:textDocument (:uri ,uri)))))
       ;; Convert the URI to a file path and find the full definition range in the document symbols
-      (md/find-symbol-in-symbols symbol-name document-symbols (eglot--uri-to-path uri))))
+      (md/find-symbol-in-symbols symbol-name document-symbols (eglot-uri-to-path uri))))
 
   (defun md/find-symbol-in-symbols (symbol-name symbols filename)
-    "Search recursively in SYMBOLS from FILENAME to find the full range for SYMBOL-NAME."
+    "Search SYMBOLS from FILENAME recursively for SYMBOL-NAME."
     (setq symbols (if (vectorp symbols) (append symbols nil) symbols))  ;; Ensure symbols is a list
     (catch 'found
       (dolist (symbol symbols)
@@ -4063,13 +4126,14 @@ dependent on python-mode, are python related. The
 
   :init
   (defun md/find-python-executable ()
-    "Find the current project's python executable. If a venv directory exists in
-the project root, this takes preference. Otherwise, we try to look at
-pyrightconfig.json, as this is where I'm telling pyright which python
-to use.
+    "Find the current project's python executable.
+If a venv directory exists in the project root, this takes preference.
+Otherwise, we try to look at pyrightconfig.json, as this is where I'm
+telling pyright which python to use.
 
-This can be used to run scripts in the context of the project's python -- this is initially
-just used by md/find-python-packages, but have other uses."
+This can be used to run scripts in the context of the project's python
+-- this is initially just used by `md/find-python-packages', but has
+other uses."
 
     (let* ((project-root (project-root (project-current)))
            ;; If there's a venv directory, prefer it
@@ -4091,10 +4155,11 @@ just used by md/find-python-packages, but have other uses."
             "python")))))
 
   (defun md/find-python-packages ()
-    "Run a python script to figure out all the importable packages and their paths. Returns
-the list of paths. Idea is that this can be used to run consult-ripgrep or consult-fd, or eglot
-commands. It seems to be a lot more reliable and faster than attempting to get the same info
-out of eglot or an lsp server directly."
+    "Return a list of paths to all importable python packages.
+These are found by running a python script. Idea is that this can be
+used to run consult-ripgrep or consult-fd, or eglot commands. It seems
+to be a lot more reliable and faster than attempting to get the same
+info out of eglot or an lsp server directly."
     (let* ((script-path (md/dotfiles-get-path "emacs.2023.symlink/find_packages.py"))
            (output (shell-command-to-string (concat (md/find-python-executable) " " (shell-quote-argument script-path)))))
       (if (string-empty-p output)
@@ -4238,9 +4303,9 @@ chat divider"
     "Try to fill columns for the text items in the response.
 This makes it easier to read and more consistent with the rest of the buffer.
 
-We do this in a temp buffer and then replace the original contents: this way it's possible
-to get the size of the new region, and add the appropriate text properties so that gptel
-knows it's a response."
+We do this in a temp buffer and then replace the original contents:
+this way it's possible to get the size of the new region, and add the
+appropriate text properties so that gptel knows it's a response."
     (when (eq major-mode 'org-mode)
       (let* ((original-text (buffer-substring-no-properties start end))
              (original-size (length original-text))
@@ -4331,7 +4396,8 @@ TBD on how well this works."
     (message "Removed all gptel context"))
 
   (defun md/gptel-context-dwim ()
-    "Add context. gptel provides an add dwim function but I don't like how it behaves."
+    "Add context.
+gptel provides an add dwim function but I don't like how it behaves."
     (interactive)
     (require 'gptel-context)
     (cond
@@ -4350,8 +4416,10 @@ TBD on how well this works."
       (gptel-add))))
 
   (defun md/gptel-rewrite-code ()
-    "Gptel provides a rewrite feature, but it makes you interact with it through the menu
-to accept/reject changes, and I just want something simple that rewrites the region."
+    "Rewrite the active region using gptel.
+Gptel provides a rewrite feature, but it makes you interact with it
+through the menu to accept/reject changes, and I just want something
+simple that rewrites the region."
     (interactive)
     (require 'gptel)
     (if (use-region-p)
@@ -4487,16 +4555,17 @@ knows more about the codebase structure through the repo map and treesitter etc.
       (error "Aider: Not in project")))
 
   (defun md/aider-fill-markdown ()
-    "Naive way to provide some text formatting because the output isn't very
-readable by default. This relies on the places where org-mode and markdown
-overlap, and uses the org element parsing + fill features.
+    "Naive way to provide some text formatting.
+The output isn't very readable by default. This relies on the places
+where org-mode and markdown overlap, and uses the org element parsing
+and fill features.
 
-Ideally we would just apply this in the pre-output function to everything, but that
-has its own problems because there are false positives that get filled (eg. code
-blocks).
+Ideally we would just apply this in the pre-output function to
+everything, but that has its own problems because there are false
+positives that get filled (eg. code blocks).
 
-Another approach would be to convert the markdown to org syntax, but that has
-its own complexity."
+Another approach would be to convert the markdown to org syntax, but
+that has its own complexity."
     (interactive)
     (let ((parsed (org-element-parse-buffer))
           (end (if (use-region-p) (region-end) (point-max)))
@@ -4612,11 +4681,8 @@ rest of the theme."
           ;; `remove-from-invisibility-spec` to show the markup.
           (remove-from-invisibility-spec 'markdown-markup)
           ;; Try to trigger the code block fontifying when we have the output
-          (make-variable-buffer-local 'comint-output-filter-functions)
-          (add-to-list 'comint-output-filter-functions 'md/aider-output-filter-function)
-
-          (make-variable-buffer-local 'comint-output-filter-functions)
-          (add-to-list 'comint-preoutput-filter-functions 'md/aider-preoutput-filter-function)
+          (add-hook 'comint-output-filter-functions #'md/aider-output-filter-function nil t)
+          (add-hook 'comint-preoutput-filter-functions #'md/aider-preoutput-filter-function nil t)
           (setq markdown-fontify-code-blocks-natively t)
 
           (setq fill-column 60)
