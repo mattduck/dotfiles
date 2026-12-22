@@ -1528,6 +1528,7 @@ and that's all I need."
                   ("C-c c" . org-capture))
             (:map (md/leader-map)
                   ("a c" . org-capture)
+                  ("a r" . org-refile)
                   ("RET" . org-capture)
                   ("a j" . org-clock-goto)
                   ("a i" . org-clock-in)
