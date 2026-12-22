@@ -50,13 +50,22 @@ class Home(unittest.TestCase):
         write(self.repo / "vim/vim.symlink/inner.symlink")
         write(self.repo / "emacs.2023.symlink/init.el")
         write(self.repo / "emacs.d.symlink/init.el")
-        write(self.repo / "claude.symlink/settings.json")
-        write(self.repo / "codex.symlink/config.toml")
         self.config = self.repo / "config.symlink"
-        write(self.config / "pep8")
+        self.markers = self.repo / "config.symlink-root"
+        for root, name, marker in (
+            ("claude", "settings.json", "settings.symlink.json"),
+            ("codex", "config.toml", "config.symlink.toml"),
+            ("config", "pep8", "pep8.symlink"),
+            ("config", "one/config", "one/config.symlink"),
+            ("config", "two/config", "two/config.symlink"),
+        ):
+            source = write(self.repo / (root + ".symlink-root") / marker)
+            source.chmod(0o750)
+            old = self.repo / (root + ".symlink") / name
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.symlink_to(os.path.relpath(source, old.parent))
         (self.config / "flake8").symlink_to("pep8")
-        for folder in ("one", "two"):
-            write(self.config / folder / "config").chmod(0o750)
+        (self.markers / "flake8.symlink").symlink_to("pep8.symlink")
         for name in ("md-commit", "md-squash"):
             write(self.repo / "agents/skills" / name / "SKILL.md")
             (self.repo / "claude.symlink/skills").mkdir(exist_ok=True)
@@ -100,6 +109,53 @@ class Home(unittest.TestCase):
     def inject(self, code):
         write(self.base / "sitecustomize.py", "import os, pathlib\n" + code)
         self.env["PYTHONPATH"] = str(self.base)
+
+    def test_markers_ignore_tracking_and_editor_files(self):
+        root = self.repo / "nested/example.symlink-root"
+        source = write(root / "deep/init.symlink.vim")
+        suffix = write(root / "deep/other.vim.symlink")
+        top = write(self.repo / "misc/top.symlink.conf")
+        write(root / "tracked")
+        self.git("add", "nested/example.symlink-root/tracked")
+        write(root / "whole.symlink/inside.symlink")
+        for name in (
+            "#init.symlink.vim#",
+            ".#init.symlink.vim",
+            "init.symlink.vim~",
+            ".init.symlink.vim.swp",
+            "init.symlink.vim.bak",
+            "init.symlink.vim.tmp",
+        ):
+            write(root / "deep" / name)
+        self.command()
+        live = self.home / ".example"
+        self.assertEqual((live / "deep/init.vim").resolve(), source)
+        self.assertEqual((live / "deep/other.vim").resolve(), suffix)
+        self.assertEqual((self.home / ".top.conf").resolve(), top)
+        self.assertEqual(len(list((live / "deep").iterdir())), 2)
+        self.assertFalse((live / "tracked").exists())
+        self.assertTrue((live / "whole").is_symlink())
+        self.assertFalse((self.home / ".inside").exists())
+        extra = write(live / "deep/file.tar.gz")
+        self.command(extra, tool="add")
+        self.assertEqual(extra.resolve(), root / "deep/file.tar.symlink.gz")
+        self.command("--check")
+
+    def test_invalid_markers(self):
+        invalid = write(self.markers / "init.symlink.symlink.vim")
+        self.assertIn("Multiple symlink markers", self.command(fails=True))
+        invalid.unlink()
+        write(self.markers / "init.symlink.vim")
+        write(self.markers / "init.vim.symlink")
+        self.assertIn("Duplicate", self.command(fails=True))
+        self.assertFalse(self.live.exists())
+
+    def test_previous_individual_link(self):
+        self.live.mkdir()
+        (self.live / "pep8").symlink_to(self.config / "pep8")
+        self.command()
+        self.assertEqual((self.live / "pep8").readlink(), self.markers / "pep8.symlink")
+        self.command("--check")
 
     def test_preview(self):
         self.live.symlink_to(self.config)
@@ -402,7 +458,8 @@ os.replace = fail
         del self.env["PYTHONPATH"]
         self.command(tool="combine")
         self.command("--check")
-        (self.config / "one/config").unlink()
+        (self.markers / "one/config.symlink").unlink()
+        (self.markers / "one/config.symlink").symlink_to("missing")
         self.command(fails=True)
         self.assertTrue((self.live / "one/config").is_symlink())
 
@@ -443,7 +500,7 @@ os.replace = fail
         self.git("add", "unrelated")
         self.command("--dry-run", first, tool="add")
         self.command(first, self.live, tool="add", fails=True)
-        self.assertFalse((self.config / "new/first").exists())
+        self.assertFalse((self.markers / "new/first.symlink").exists())
         self.inject("""rename = os.replace
 def fail(src, dst):
     if str(dst).endswith('/.example'): raise OSError('injected')
@@ -459,7 +516,7 @@ os.replace = fail
         self.assertEqual(first.stat().st_mode & 0o777, 0o750)
         self.assertEqual(
             self.git("diff", "--cached", "--name-only").splitlines(),
-            ["config.symlink/new/first", "example.symlink", "unrelated"],
+            ["config.symlink-root/new/first.symlink", "example.symlink", "unrelated"],
         )
         self.command("--check")
         self.commit()

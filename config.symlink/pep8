@@ -1,5 +1,1 @@
-[flake8]
-#ignore = E501,E225,E226,E265,F403,E116,F405
-exclude = .svn,CVS,.bzr,.hg,.git,__pycache,migrations,dependencies
-max-complexity = 20
-max-line-length = 120
+../config.symlink-root/pep8.symlink

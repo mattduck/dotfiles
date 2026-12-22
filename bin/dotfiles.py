@@ -137,42 +137,79 @@ def checked_source(path):
     return path.resolve(strict=True)
 
 
-def defaults():
-    """Keep legacy basename mapping, stopping at the first managed directory."""
+MARKER = re.compile(r"\.symlink(?=\.|$)")
+ROOT_SUFFIX = ".symlink-root"
+# Keep old checkouts usable until their whole-directory links are migrated.
+# These trees may contain private state. Never scan them for declarations.
+LEGACY = {REPO / (root.name[1:] + ".symlink") for root in ROOTS[:3]}
 
-    def walk(folder):
+
+def temporary(name):
+    return (
+        name in IGNORE
+        or name.startswith((".#", "#", "._", ".~lock."))
+        or name.endswith(("~", ".bak", ".orig", ".rej", ".tmp", ".temp"))
+        or re.search(r"\.sw[a-z]$", name)
+    )
+
+
+def unmark(name):
+    """Both init.symlink.vim and init.vim.symlink declare init.vim."""
+    result, count = MARKER.subn("", name)
+    require(count <= 1, f"Multiple symlink markers in {name}")
+    if count:
+        require(result not in ("", ".", ".."), f"Invalid symlink name {name}")
+        return result
+    return None
+
+
+def marked(name):
+    # Keep the final extension visible to editors. Dotfiles without an
+    # extension and extensionless files use the original suffix convention.
+    suffix = Path(name).suffix
+    result = name.removesuffix(suffix) + ".symlink" + suffix
+    require(not temporary(result) and unmark(result) == name, f"Cannot mark {name}")
+    return result
+
+
+def defaults(roots):
+    """Outside a root, map basenames into HOME. Inside, retain subdirectories."""
+
+    def walk(folder, parent=None):
         for item in sorted(folder.iterdir()):
-            if item.name in IGNORE:
+            if temporary(item.name) or item in LEGACY:
                 continue
-            if item.name.endswith(".symlink"):
-                name = "." + item.name.removesuffix(".symlink")
-                if name == ".emacs.d" or item in (
-                    REPO / "config.symlink",
-                    REPO / "claude.symlink",
-                    REPO / "codex.symlink",
-                ):
-                    continue
-                yield Path(".emacs.d" if name == ".emacs.2023" else name), item
+            if item.name.endswith(ROOT_SUFFIX):
+                base = item.name.removesuffix(ROOT_SUFFIX)
+                require(
+                    parent is None
+                    and base
+                    and not MARKER.search(base)
+                    and item.is_dir()
+                    and not item.is_symlink(),
+                    f"Invalid symlink root {item}",
+                )
+                dest = Path("." + base)
+                require(
+                    dest.parts and dest != Path("..") and dest not in roots,
+                    f"Duplicate or invalid symlink root {item}",
+                )
+                roots[dest] = item
+                yield from walk(item, dest)
+                continue
+            name = unmark(item.name)
+            if name is not None:
+                if parent is None:
+                    if name == "emacs.d":
+                        continue
+                    dest = Path(".emacs.d" if name == "emacs.2023" else "." + name)
+                else:
+                    dest = parent / name
+                yield dest, item
             elif not item.is_symlink() and item.is_dir():
-                yield from walk(item)
+                yield from walk(item, None if parent is None else parent / item.name)
 
     yield from walk(REPO)
-    for raw in git(
-        "ls-files",
-        "-z",
-        "--",
-        "config.symlink",
-        "claude.symlink/settings.json",
-        "codex.symlink/config.toml",
-    ).split(b"\0"):
-        if raw:
-            path = Path(os.fsdecode(raw))
-            parents(REPO, (REPO / path).parent)
-            require((REPO / path).is_file(), f"Missing managed file {path}")
-            yield (
-                Path("." + path.parts[0].removesuffix(".symlink"), *path.parts[1:]),
-                REPO / path,
-            )
 
 
 def registrations():
@@ -217,6 +254,7 @@ class Sources:
         self.verbose = verbose
         self.skips = skips
         self.targets = {}
+        self.link_roots = {}
         self.known = {}
         self.fragments = {dest: [] for dest in DOCS}
         self.roots = {dest: {REPO / (dest.name[1:] + ".symlink")} for dest in ROOTS[:3]}
@@ -242,7 +280,9 @@ class Sources:
                 self.agents(source / "agents", seen, info, links)
             else:
                 for dest, path in (
-                    defaults() if source == REPO else leaves(source, source)
+                    defaults(self.link_roots)
+                    if source == REPO
+                    else leaves(source, source)
                 ):
                     self.offer(seen, dest, path)
                 self.agents(source / "agents", seen)
@@ -270,13 +310,12 @@ class Sources:
         if skipped(dest, self.skips):
             print(f"Skipping ~/{dest}")
             return
-        # Preserve the relative indirection so the alias follows overrides.
-        if (
-            path == REPO / "config.symlink/flake8"
-            and path.is_symlink()
-            and os.readlink(path) == "pep8"
-        ):
-            target = "pep8"
+        # A relative alias of a marked sibling inside a root (flake8 ->
+        # pep8, for example) should follow the installed sibling's override.
+        if path.is_symlink() and path.is_relative_to(REPO) and len(dest.parts) > 1:
+            sibling = os.readlink(path)
+            if "/" not in sibling and unmark(path.name) and (alias := unmark(sibling)):
+                target = alias
         if self.verbose and dest in self.targets:
             print(f"Override ~/{dest}: {self.targets[dest]} -> {target}")
         self.targets[dest] = str(target)
@@ -938,12 +977,28 @@ def adoption(paths, sources, journal, dry_run):
         require(
             not live.is_symlink() and live.is_file(), f"Select a regular file: {live}"
         )
-        if len(dest.parts) == 1 and dest.name not in (".emacs.d", ".emacs.2023"):
-            rel = Path(dest.name[1:] + ".symlink")
+        if len(dest.parts) == 1:
+            require(
+                dest.name not in (".emacs.d", ".emacs.2023")
+                and dest not in sources.link_roots,
+                f"Unsupported mapping {dest}",
+            )
+            source = REPO / marked(dest.name[1:])
         else:
-            require(dest.is_relative_to(".config"), f"Unsupported mapping {dest}")
-            rel = Path("config.symlink") / dest.relative_to(".config")
-        source = REPO / rel
+            root = Path(dest.parts[0])
+            require(
+                root in sources.link_roots
+                and dest not in DOCS
+                and not any(
+                    temporary(part) or MARKER.search(part) or part.endswith(ROOT_SUFFIX)
+                    for part in dest.parts[1:-1]
+                ),
+                f"Unsupported mapping {dest}",
+            )
+            source = sources.link_roots[root] / dest.relative_to(root).with_name(
+                marked(dest.name)
+            )
+        rel = source.relative_to(REPO)
         parents(REPO, source.parent)
         require(
             not skipped(dest, sources.skips)
