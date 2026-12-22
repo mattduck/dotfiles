@@ -25,7 +25,7 @@
  ("llama" . "6850d0c91b629da14fdff2300c222289d1a0029a")
  ("magit" . "746581def259baf8755522d11e5485363d5bb14f")
  ("marginalia" . "f0dfc9e64b100bec3e7a2e08c8d4c7a067a3dd9b")
- ("markdown-mode" . "6102ac5b7301b4c4fc0262d9c6516693d5a33f2b")
+ ("markdown-mode" . "7cecdebb7226e65c0f41b4383f51e4c920b82b35")
  ("melpa" . "bc4a156ff0a0e9da1e5255aa63d61ba31b081183")
  ("nongnu-elpa" . "4b8b3633c7e29412c89f1c9d6ad7a951772be758")
  ("ob-restclient.el" . "94dd9cd98ff50717135ed5089afb378616faf11a")
