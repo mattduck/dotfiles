@@ -20,22 +20,36 @@
       "Bash(git ls-files)",
       "Bash(git ls-files *)",
       "Bash(git cat-file *)",
-      "Bash(,wrap-message *| git commit *)",
-      "Bash(git reset --soft *&& ,wrap-message *| git commit *)",
+      "Bash(,wrap-message *| git commit -F -)",
+      "Bash(git reset --soft *&& ,wrap-message *| git commit -F -)",
       "Bash(grep *)",
       "Bash(rg *)",
       "Bash(git status && echo \"---\" && git diff)",
       "Bash(echo *)"
     ]
   },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
   "statusLine": {
     "type": "command",
-    "command": "bash /Users/mattduck/.claude/statusline-command.sh"
+    "command": "bash ~/.claude/statusline-command.sh"
   },
   "enabledPlugins": {
     "pyright-lsp@claude-plugins-official": false,
     "gopls-lsp@claude-plugins-official": true,
-    "dfd@dfd": true
+    "dfd@dfd": true,
+    "slidefile@slidefile": true
   },
   "extraKnownMarketplaces": {
     "dfd": {
@@ -43,8 +57,19 @@
         "source": "github",
         "repo": "mattduck/diffyduck"
       }
+    },
+    "slidefile": {
+      "source": {
+        "source": "github",
+        "repo": "mattduck/slidefile"
+      }
     }
   },
+  "effortLevel": "medium",
   "promptSuggestionEnabled": false,
-  "voiceEnabled": true
+  "tui": "fullscreen",
+  "editorMode": "vim",
+  "verbose": true,
+  "voiceEnabled": true,
+  "model": "sonnet"
 }
