@@ -30,7 +30,7 @@
  ("nongnu-elpa" . "4b8b3633c7e29412c89f1c9d6ad7a951772be758")
  ("ob-restclient.el" . "94dd9cd98ff50717135ed5089afb378616faf11a")
  ("orderless" . "d177e267f07817a6cb590a81b4ff4e2fca0ce76a")
- ("org-super-agenda" . "f4f528985397c833c870967884b013cf91a1da4a")
+ ("org-super-agenda" . "fb20ad9c8a9705aa05d40751682beae2d094e0fe")
  ("php-mode" . "31f702ee2de35d514fb633c0c37531cb648bff70")
  ("queue" . "8df1334d54d4735d2f821790422a850dfaaa08ef")
  ("rainbow-mode" . "8af64da0a3d6d27ae7265e3d74b212a19763a406")
