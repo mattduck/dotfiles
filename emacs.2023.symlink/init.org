@@ -9,8 +9,10 @@ with ~emacs --daemon=term~ and uses ANSI terminal colours instead of the GUI
 theme. Connect to it with ~emacsclient -s term -nw~.
 
 # Must stay the first block, so the cookie is on the first line of the tangled file.
+# no-native-compile: a native build runs in a clean process without straight, so it
+# drops the package installs and later starts fail with "Cannot load".
 #+begin_src emacs-lisp
-;; -*- lexical-binding: nil; -*-
+;; -*- lexical-binding: nil; no-native-compile: t; -*-
 #+end_src
 
 #+BEGIN_SRC emacs-lisp

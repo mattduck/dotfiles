@@ -1,4 +1,4 @@
-;; -*- lexical-binding: nil; -*-
+;; -*- lexical-binding: nil; no-native-compile: t; -*-
 
 (defun md/terminal-daemon-p ()
   "Return non-nil if this Emacs instance is the terminal-only daemon."
