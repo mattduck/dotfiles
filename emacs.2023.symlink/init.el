@@ -85,6 +85,10 @@ use it to compile the file"
 ;; Equivalent of using :straight t with use-package
 (setq straight-use-package-by-default t)
 
+;; Use the Org bundled with Emacs. This must come before anything that depends on
+;; org, or straight installs its own copy.
+(straight-use-package '(org :type built-in))
+
 (straight-use-package 'use-package)
 
 ;; Needed by magit and transient. straight's recipe repositories either lack these

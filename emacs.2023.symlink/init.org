@@ -154,6 +154,10 @@ the future if I needed to and was happy with the Github content etc.
 Install use-package:
 
 #+BEGIN_SRC emacs-lisp
+;; Use the Org bundled with Emacs. This must come before anything that depends on
+;; org, or straight installs its own copy.
+(straight-use-package '(org :type built-in))
+
 (straight-use-package 'use-package)
 
 ;; Needed by magit and transient. straight's recipe repositories either lack these
