@@ -10,6 +10,11 @@ The ~org-babel~ functions I use to compile ~init.el~ and ~early-init.el~. I want
 these to always be available in case anything in the config breaks -- otherwise
 I won't be able to edit the config easily.
 
+# Must stay the first block, so the cookie is on the first line of the tangled file.
+#+begin_src emacs-lisp
+;; -*- lexical-binding: nil; -*-
+#+end_src
+
 #+begin_src emacs-lisp
 (message "start of early-init.el")
 

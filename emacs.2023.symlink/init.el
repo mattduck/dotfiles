@@ -1,3 +1,5 @@
+;; -*- lexical-binding: nil; -*-
+
 (defun md/terminal-daemon-p ()
   "Return non-nil if this Emacs instance is the terminal-only daemon."
   (equal (daemonp) "term"))
@@ -84,6 +86,17 @@ use it to compile the file"
 (setq straight-use-package-by-default t)
 
 (straight-use-package 'use-package)
+
+;; Needed by magit and transient. straight's recipe repositories either lack these
+;; or point somewhere that no longer exists.
+(straight-use-package '(cond-let :type git :host github :repo "tarsius/cond-let"))
+(straight-use-package '(llama :type git :host github :repo "tarsius/llama"))
+
+;; git-commit is part of magit, but the recipe repositories still treat it as a
+;; separate package and leave it out of magit's files.
+(straight-use-package '(magit :type git :host github :repo "magit/magit"
+                              :files ("lisp/magit*.el" "lisp/git-*.el" "docs/magit.texi"
+                                      (:exclude "lisp/magit-section.el"))))
 
 (use-package use-package
   :custom
@@ -256,6 +269,10 @@ a list like '(normal insert)'."
 (use-package emacs
   :after (s)
 
+  ;; `:custom' is applied before `:init', and `initial-buffer-choice' needs this.
+  :preface
+  (defconst md/scratch-file-org "~/.emacs-scratch.org")
+
   ;; ======================================================================
   :init
 
@@ -310,7 +327,7 @@ it can result in extra latency."
      "%s | %s %d:%d | %s lines | [%s]"
      major-mode
      (buffer-file-name)
-     (array-current-line) ; current line
+     (line-number-at-pos) ; current line
      (current-column) ; column
      (count-lines (point-min) (point-max)) ; total lines
      (let ((p (and (fboundp 'project-current) (project-current))))
@@ -484,7 +501,6 @@ for ages and it seems to work."
     (interactive)
     (find-file md/scratch-file-elisp))
 
-  (defconst md/scratch-file-org "~/.emacs-scratch.org")
   (defun md/scratch-open-file-org ()
     "Open a persistent org 'scratch' file in my home directory. "
     (interactive)
@@ -2953,6 +2969,7 @@ can put you on a character that isn't actually the start of the defun."
 (use-package graphql-mode)
 
 (use-package git-commit
+  :straight nil ;; part of the magit package, installed above
   :demand t
   :config
   (defun md/git-commit-setup ()
@@ -3234,8 +3251,8 @@ mode bindings"
                   ("gj" . magit-blame-next-chunk)
                   ("gk" . magit-blame-previous-chunk))
             (:map (magit-status-mode-map . normal)
-                  ("j" . magit-next-line)
-                  ("k" . magit-previous-line)
+                  ("j" . evil-next-line)
+                  ("k" . evil-previous-line)
                   ("gj" . magit-section-forward)
                   ("gk" . magit-section-backward)
                   ("<RET>" . md/send-emacs-ret)
@@ -3244,8 +3261,8 @@ mode bindings"
                   ("+" . magit-stage)
                   ("-" . magit-unstage))
             (:map (magit-section-mode-map . normal)
-                  ("j" . magit-next-line)
-                  ("k" . magit-previous-line)
+                  ("j" . evil-next-line)
+                  ("k" . evil-previous-line)
                   ("gj" . magit-section-forward)
                   ("gk" . magit-section-backward))
             (:map (magit-log-mode-map . normal)

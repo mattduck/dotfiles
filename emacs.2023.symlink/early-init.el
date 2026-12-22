@@ -1,3 +1,5 @@
+;; -*- lexical-binding: nil; -*-
+
 (message "start of early-init.el")
 
 (defun md/dotfiles-get-path (path)
