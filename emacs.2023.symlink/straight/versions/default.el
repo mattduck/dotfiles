@@ -5,7 +5,7 @@
  ("consult-eglot" . "3e4d9a40911b897c0a2c5d20199d0f7c30bfc1c2")
  ("dash.el" . "d746dd9edcb67a108818beb0cdc78dc1cb466832")
  ("el-get" . "5c1e9c10860f35a1ee6e56b8d19505913b1c2ff2")
- ("elfeed" . "162d7d545ed41c27967d108c04aa31f5a61c8e16")
+ ("elfeed" . "c88e15e99d411f28286258557e9225684acc890f")
  ("elisp-refs" . "541a064c3ce27867872cf708354a65d83baf2a6d")
  ("emacs-theme-gruvbox" . "a1fcc2813aa739689f7fe963e2a3f55cd120d7bf")
  ("emacsmirror-mirror" . "69ba4be2cbb1f51d4df68cc5c2f0e0c082e5c6b1")

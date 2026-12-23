@@ -2704,15 +2704,15 @@ that gets complicated"
   :init
   (defun md/elfeed-search-toggle-unread ()
     (interactive)
-    (elfeed-search-toggle-all 'unread))
+    (elfeed-search-toggle 'unread))
 
   (defun md/elfeed-search-toggle-hide ()
     (interactive)
-    (elfeed-search-toggle-all 'hidden))
+    (elfeed-search-toggle 'hidden))
 
   (defun md/elfeed-search-toggle-starred ()
     (interactive)
-    (elfeed-search-toggle-all 'starred))
+    (elfeed-search-toggle 'starred))
 
   :config
   ;; Automatically remove the "unread" flag from anything older than 1 month
@@ -2736,7 +2736,7 @@ that gets complicated"
             (:map (elfeed-search-mode-map)
                   ("SPC" . md/leader-map)
                   ("C-h" . help-map)
-                  ("q" . elfeed-search-quit-window)
+                  ("q" . quit-window)
                   ("j" . evil-next-visual-line)
                   ("n" . evil-next-visual-line)
                   ("C-n" . evil-next-visual-line)
@@ -2748,7 +2748,7 @@ that gets complicated"
                   ("C-d" . evil-scroll-down)
                   ("l" . elfeed-search-show-entry)
                   ("o" . elfeed-search-browse-url)
-                  ("r" . elfeed-search-update--force)
+                  ("r" . revert-buffer)
                   ("R" . elfeed-search-fetch)
                   ("|" . elfeed-search-clear-filter)
                   ("/" . elfeed-search-set-filter)
@@ -2759,8 +2759,8 @@ that gets complicated"
                   ("s" . md/elfeed-search-toggle-starred))
 
             (:map (elfeed-show-mode-map)
-                  ("h" . elfeed-kill-buffer)
-                  ("q" . elfeed-kill-buffer)
+                  ("h" . kill-current-buffer)
+                  ("q" . kill-current-buffer)
                   ("SPC" . md/leader-map)
                   ("C-h" . help-map)
                   ("n" . evil-next-visual-line)

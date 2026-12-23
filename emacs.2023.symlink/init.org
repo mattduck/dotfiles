@@ -3092,7 +3092,7 @@ that gets complicated"
   (ghostel-max-scrollback (* 10 1024 1024) "In bytes, roughly 10000 lines"))
 #+end_src
 
-* [[https://github.com/skeeto/elfeed][Elfeed]]
+* [[https://github.com/emacs-elfeed/elfeed][Elfeed]]
 
 Elfeed is a lightweight RSS reader. I keep my list of feeds separately but this
 is the main configuration.
@@ -3105,15 +3105,15 @@ is the main configuration.
   :init
   (defun md/elfeed-search-toggle-unread ()
     (interactive)
-    (elfeed-search-toggle-all 'unread))
+    (elfeed-search-toggle 'unread))
 
   (defun md/elfeed-search-toggle-hide ()
     (interactive)
-    (elfeed-search-toggle-all 'hidden))
+    (elfeed-search-toggle 'hidden))
 
   (defun md/elfeed-search-toggle-starred ()
     (interactive)
-    (elfeed-search-toggle-all 'starred))
+    (elfeed-search-toggle 'starred))
 
   :config
   ;; Automatically remove the "unread" flag from anything older than 1 month
@@ -3137,7 +3137,7 @@ is the main configuration.
             (:map (elfeed-search-mode-map)
                   ("SPC" . md/leader-map)
                   ("C-h" . help-map)
-                  ("q" . elfeed-search-quit-window)
+                  ("q" . quit-window)
                   ("j" . evil-next-visual-line)
                   ("n" . evil-next-visual-line)
                   ("C-n" . evil-next-visual-line)
@@ -3149,7 +3149,7 @@ is the main configuration.
                   ("C-d" . evil-scroll-down)
                   ("l" . elfeed-search-show-entry)
                   ("o" . elfeed-search-browse-url)
-                  ("r" . elfeed-search-update--force)
+                  ("r" . revert-buffer)
                   ("R" . elfeed-search-fetch)
                   ("|" . elfeed-search-clear-filter)
                   ("/" . elfeed-search-set-filter)
@@ -3160,8 +3160,8 @@ is the main configuration.
                   ("s" . md/elfeed-search-toggle-starred))
 
             (:map (elfeed-show-mode-map)
-                  ("h" . elfeed-kill-buffer)
-                  ("q" . elfeed-kill-buffer)
+                  ("h" . kill-current-buffer)
+                  ("q" . kill-current-buffer)
                   ("SPC" . md/leader-map)
                   ("C-h" . help-map)
                   ("n" . evil-next-visual-line)
