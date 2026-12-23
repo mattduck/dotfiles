@@ -1,4 +1,4 @@
-;; -*- lexical-binding: nil; -*-
+;; -*- lexical-binding: t; -*-
 
 (message "start of early-init.el")
 
@@ -13,6 +13,9 @@
 (defun md/emacs-get-path (path)
   "Lookup files that are in the emacs user directory"
   (concat user-emacs-directory path))
+
+(declare-function org-babel-tangle "ob-tangle")
+(declare-function f-touch "f")
 
 (defun md/dotfiles-compile ()
   "Use org-babel-tangle to create init.el and byte-compile it."

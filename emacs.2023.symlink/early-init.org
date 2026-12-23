@@ -12,7 +12,7 @@ I won't be able to edit the config easily.
 
 # Must stay the first block, so the cookie is on the first line of the tangled file.
 #+begin_src emacs-lisp
-;; -*- lexical-binding: nil; -*-
+;; -*- lexical-binding: t; -*-
 #+end_src
 
 #+begin_src emacs-lisp
@@ -29,6 +29,9 @@ I won't be able to edit the config easily.
 (defun md/emacs-get-path (path)
   "Lookup files that are in the emacs user directory"
   (concat user-emacs-directory path))
+
+(declare-function org-babel-tangle "ob-tangle")
+(declare-function f-touch "f")
 
 (defun md/dotfiles-compile ()
   "Use org-babel-tangle to create init.el and byte-compile it."
