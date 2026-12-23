@@ -2123,8 +2123,21 @@ function has exited."
   (org-agenda-restore-windows-after-quit nil "Whether to let org-agenda permanently mess with window layout")
   (org-agenda-window-setup 'current-window "The default of 'reorganize-frame reorganising all my windows in an annoying way. Using current-window makes it predictable")
   (org-agenda-sticky t "Cache org agenda until manually refreshed, to decrease wait times")
+  (org-agenda-inhibit-startup t "Skip startup folding etc. in files that the agenda opens, to load faster")
 
   :hook ((org-agenda-mode . md/evil-org-agenda-mode)))
+#+end_src
+
+** Faster tag scanning
+
+A copy of =org-scan-tags= with a performance fix, used for =tags= and =tags-todo=
+agenda blocks. It only applies to the Org version that it was copied from.
+
+#+begin_src emacs-lisp
+(use-package md-org-scan-tags
+  :straight nil
+  :load-path "vendor/md-org-scan-tags"
+  :after org)
 #+end_src
 
 ** ox / Org export

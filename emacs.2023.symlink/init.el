@@ -1916,8 +1916,14 @@ function has exited."
   (org-agenda-restore-windows-after-quit nil "Whether to let org-agenda permanently mess with window layout")
   (org-agenda-window-setup 'current-window "The default of 'reorganize-frame reorganising all my windows in an annoying way. Using current-window makes it predictable")
   (org-agenda-sticky t "Cache org agenda until manually refreshed, to decrease wait times")
+  (org-agenda-inhibit-startup t "Skip startup folding etc. in files that the agenda opens, to load faster")
 
   :hook ((org-agenda-mode . md/evil-org-agenda-mode)))
+
+(use-package md-org-scan-tags
+  :straight nil
+  :load-path "vendor/md-org-scan-tags"
+  :after org)
 
 (use-package ox
   :defer t
