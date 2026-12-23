@@ -1,4 +1,4 @@
-;; -*- lexical-binding: nil; no-native-compile: t; -*-
+;; -*- lexical-binding: t; no-native-compile: t; -*-
 
 (defun md/terminal-daemon-p ()
   "Return non-nil if this Emacs instance is the terminal-only daemon."
@@ -157,7 +157,7 @@ use it to compile the file"
   (setq use-package-keywords
         (use-package-list-insert :md/bind use-package-keywords :defer))
 
-  (defun use-package-normalize/:md/bind (name keyword args)
+  (defun use-package-normalize/:md/bind (_name _keyword args)
     "Custom use-package keyword :md/bind.
 I use this to provide something similar to `:bind', but with two
 additional features that I miss from the default implementation:
@@ -668,7 +668,7 @@ To be called in display buffer alist config."
     ;; Process each line in the popup content
     (save-excursion
       ;; Calculate the maximum width of the buffer lines where the overlay will be displayed
-      (dotimes (i overlay-line-count)
+      (dotimes (_ overlay-line-count)
         (end-of-line)
         (setq max-width (max max-width (current-column)))
         (forward-line 1)) ;; Move to the next line
@@ -1327,7 +1327,6 @@ Searches across all Org agenda files."
                         (message "%s" (match-string 1 line))
                       nil))))))
            (ticket-id (and word (string-match "^ORG-[0-9]+$" word) word))
-           (found nil)
            (found-buffer nil)
            (found-point nil))
 
@@ -1337,7 +1336,6 @@ Searches across all Org agenda files."
         (org-map-entries
          (lambda ()
            (when (string= (org-entry-get nil "TICKET") ticket-id)
-             (setq found t)
              (setq found-buffer (current-buffer))
              (setq found-point (point))
              (org-fold-show-entry) ;; Reveal entry in case it's folded
@@ -1666,6 +1664,48 @@ and that's all I need."
      ("" "capt-of" nil)
      ("linktoc=all,colorlinks=true,linkcolor=black,urlcolor=blue" "hyperref" nil))
    "Very similar to the original value - I think I've just added the href customisation "))
+
+(defvar-local md/org-save-in-progress nil
+  "Non-nil while `md/org-save-buffers-after-command' is saving this buffer.")
+
+(defun md/org-save-buffers-after-command (clean existing)
+  "Save modified org file buffers that are in CLEAN or not in EXISTING."
+  (dolist (buf (buffer-list))
+    (when (or (memq buf clean) (not (memq buf existing)))
+      (with-current-buffer buf
+        ;; Wrapped commands call each other (eg. agenda todo calls `org-todo'),
+        ;; which queues two saves. Writing a .gpg file waits on gpg and lets the
+        ;; second timer run while the buffer still looks modified.
+        (when (and (derived-mode-p 'org-mode) buffer-file-name (buffer-modified-p)
+                   (not md/org-save-in-progress))
+          (setq md/org-save-in-progress t)
+          (unwind-protect (save-buffer)
+            (setq md/org-save-in-progress nil)))))))
+
+(defun md/advice-org-save-after (fn &rest args)
+  "Call FN with ARGS, then save the org buffers that it modified.
+The save runs from a timer, because `org-todo' only writes its state change log
+line after the command has returned."
+  (let* ((existing (buffer-list))
+         (clean (seq-remove #'buffer-modified-p existing)))
+    (prog1 (apply fn args)
+      (run-at-time 0 nil #'md/org-save-buffers-after-command clean existing))))
+
+(dolist (command '(org-agenda-deadline
+                   org-agenda-priority
+                   org-agenda-refile
+                   org-agenda-schedule
+                   org-agenda-set-effort
+                   org-agenda-set-tags
+                   org-agenda-todo
+                   org-archive-subtree
+                   org-capture-refile
+                   org-clock-in
+                   org-clock-out
+                   org-refile
+                   org-store-link
+                   org-todo))
+  (advice-add command :around #'md/advice-org-save-after))
 
 (define-minor-mode md/evil-org-mode
   "Buffer local minor mode for evil-org"
@@ -2969,17 +3009,14 @@ Can be re-evaluated and re-called to update faces interactively."
 couple of lines. This is useful after running the treesit defun movement as it
 can put you on a character that isn't actually the start of the defun."
     (interactive)
-    (let ((current-pos (point)))
-      (beginning-of-line)
-      (when (eolp)  ;; end of line, try line below
-        (forward-line)
-        (when (eolp)
-          (forward-line)))
-      (while (and (not (eobp))
-                  (looking-at-p "\\s-"))
-        (forward-char))
-      (unless (eobp)
-        (goto-char (point)))))
+    (beginning-of-line)
+    (when (eolp)  ;; end of line, try line below
+      (forward-line)
+      (when (eolp)
+        (forward-line)))
+    (while (and (not (eobp))
+                (looking-at-p "\\s-"))
+      (forward-char)))
 
   (defun md/prev-defun ()
     (interactive)
@@ -3343,7 +3380,7 @@ mode bindings"
   ;; to highlight the current symbol with eglot-highlight-symbol-face. I don't
   ;; want this but there's no builtin way to disable it, so just redefine the
   ;; function.
-  (defun eglot--highlight-piggyback (cb))
+  (defun eglot--highlight-piggyback (_cb))
 
   ;; TODO: these functions are very rough atm, needs some work
   (define-derived-mode md/eglot-helpful-mode special-mode "Eglot-Helpful"
