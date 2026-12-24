@@ -148,9 +148,6 @@ bind-key -T copy-mode-vi 'Y' send -X copy-pipe-and-cancel '$DOTFILES/tmux/tmux-o
 # Shortcut for running the fzf goto command
 bind-key -r "C-p" new-window -n "goto" 'source "$DOTFILES/tmux/tmux_env.dot.sh" && ,tm-goto'
 
-bind-key -r "C-c" new-window -c "#{pane_current_path}" ",fzf --action copy"
-bind-key -r "C-v" new-window -c "#{pane_current_path}" ",fzf --action send-keys-last-window"
-
 # Workaround for claude code not knowing when focus changes. All other
 # programs seem to get xterm events and respond accordingly. This
 # setting at least gives us coverage for tmux pane switches.
