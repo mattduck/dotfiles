@@ -71,7 +71,6 @@ function ,dotfiles-ls {
     local DOT_SH_PATTERN='*.dot.sh'
     local excludes=(
         vim
-        virtualenvwrapper_hooks
         ipython.symlink
         hammerspoon.symlink
         emacs.d.symlink

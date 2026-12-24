@@ -32,14 +32,13 @@ brew 'libtool'  # For Emacs' vterm
 brew 'ncdu'
 brew 'neovim'
 brew 'node'
-brew 'pyenv'
-brew 'ranger'
 brew 'ripgrep'
 brew 'sbcl'
 brew 'tig'
 brew 'tokei'
 brew 'tmux', args: ["HEAD"]  # From head to get terminal links working, no release cut since 3.3a in June 2022
 brew 'tree'
+brew 'uv'  # Manages python versions, venvs and tools
 brew 'wget'
 brew 'zoxide'
 
