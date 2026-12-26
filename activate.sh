@@ -128,6 +128,7 @@ for f in \
     "$DOTFILES/bash/python.dot.17.sh" \
     "$DOTFILES/bash/go.dot.18.sh" \
     "$DOTFILES/bash/rust.dot.18.sh" \
+    "$DOTFILES/bash/node.dot.19.sh" \
     "$DOTFILES/bash/prompt.dot.20.sh" \
     "$DOTFILES/bash/zoxide.dot.30.sh" \
     "$DOTFILES/bash/functions.dot.sh" \

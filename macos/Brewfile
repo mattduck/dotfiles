@@ -28,9 +28,9 @@ brew 'imagemagick'
 brew 'jq'
 brew 'libgccjit'  # For Emacs native compilation
 brew 'libtool'  # For Emacs' vterm
+brew 'mise'  # Manages node and global npm tools
 brew 'ncdu'
 brew 'neovim'
-brew 'node'
 brew 'ripgrep'
 brew 'sbcl'
 brew 'tig'
@@ -40,6 +40,10 @@ brew 'tree'
 brew 'uv'  # Manages python versions, venvs and tools
 brew 'wget'
 brew 'zoxide'
+
+# Python tools, installed with uv
+uv "pyright[nodejs]"  # nodejs extra: pyright carries its own node
+uv "ranger-fm"
 
 # [2023-05-27 Sat] Actually need to manually pin this at 2.4.0
 # for now - see https://www.reddit.com/r/emacs/comments/137r7j7/gnupg_241_encryption_issues_with_emacs_orgmode/

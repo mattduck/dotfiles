@@ -1,0 +1,10 @@
+# Global mise manifest: `mise install` installs everything listed here.
+# Python and its tools are managed by uv instead, see macos/Brewfile.
+
+[tools]
+node = "26"
+
+# Global npm CLIs. Each pins the node it runs on, so a project's node version
+# can't break it.
+"npm:speedscope" = { version = "latest", node = "26" }
+"npm:vscode-langservers-extracted" = { version = "latest", node = "26" }

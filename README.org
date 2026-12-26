@@ -35,14 +35,12 @@ at https://www.mattduck.com.
      sourced before ~bar.dot.20.sh~. Anything without a number
      (eg. ~baz.dot.sh~) will be sourced last.
 
-4. I don't have a graceful/up-to-date way to install all the packages I use
-   right now, so certain scripts/functions/aliases could fail. These will have
-   to be installed manually.
+4. On macOS, run ~brew bundle --file=macos/Brewfile~ for packages and uv tools,
+   then ~mise install~ for node and global npm tools.
 
-5. In emacs you just have to ~M-x install-package~ on anything that's missing
-   and not automatically installed by ~use-package~.
-
-6. In vim, do ~:BundleInstall~ to install packages.
+5. Other apps and programs: Emacs will hopefully install everything
+   automatically via ~straight~, any programs that are assumed to exist will
+   need to be installed.
 
 ** MacOS - $PATH issues
 
