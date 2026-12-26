@@ -57,9 +57,6 @@ byte-compiler where they come from. They have no effect at runtime.
 (declare-function markdown-fontify-code-block-natively "markdown-mode")
 (declare-function LaTeX-narrow-to-environment "latex")
 (declare-function restclient-narrow-to-current "restclient")
-(declare-function treemacs-collapse-other-projects "treemacs")
-(declare-function treemacs-follow-mode "treemacs-follow-mode")
-(declare-function treemacs--propagate-new-icons "treemacs-icons")
 (declare-function md/eglot-helpful-mode "init")
 (declare-function md/eglot-get-hover-info "init")
 (declare-function md/eglot-get-full-definition "init")
@@ -2961,7 +2958,11 @@ similar way to vim tabs.
     "Toggle buffer-maximising within this eyebrowse tab. Replicates the
    tmux zoom feature that expands a single pane."
     (interactive)
-    (if (= 1 (length (window-list)))
+    (when (window-parameter nil 'no-delete-other-windows)
+      (user-error "Can't zoom this window"))
+    ;; Windows that survive delete-other-windows, like the project tree, don't count
+    (if (= 1 (length (seq-remove (lambda (w) (window-parameter w 'no-delete-other-windows))
+                                 (window-list))))
         (when (and (get-register (eyebrowse--get 'current-slot))
                    splitscreen/zoomed-p)
           (progn
@@ -3372,6 +3373,14 @@ Can be re-evaluated and re-called to update faces interactively."
     (md/terminal-theme-set 'markdown-header-face-5 :foreground "green")
     (md/terminal-theme-set 'markdown-header-face-6 :foreground "cyan")
 
+    ;; Project tree
+    (md/terminal-theme-set 'md/tree-root :foreground "brightwhite" :background "black")
+    (md/terminal-theme-set 'md/tree-directory :foreground "cyan")
+    (md/terminal-theme-set 'md/tree-ellipsis :foreground "brightblack")
+    (md/terminal-theme-set 'md/tree-guide :foreground "brightblack")
+    (md/terminal-theme-set 'md/tree-changed :foreground "blue")
+    (md/terminal-theme-set 'md/tree-added :foreground "green")
+
     ;; Mode line
     (md/terminal-theme-set 'mode-line :background "brightwhite" :foreground "black")
     (md/terminal-theme-set 'mode-line-inactive :background "brightblack" :foreground "black")
@@ -3730,60 +3739,472 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
           ("go" . github-browse-file)))
 #+END_SRC
 
-* [[https://github.com/Alexander-Miller/treemacs][Treemacs]]
+* Project tree
 
-The new(ish) treesit imenu integration is pretty useful, and Treemacs shows
-imenu nodes underneath files by default, so I'm switching to it over Neotree
-(which doesn't support imenu).
+A small stand-in for Treemacs. It shows one root in a left side window: the
+current project to start with, or else the current directory. ~L~ and ~H~ move
+the root down or up. It is only for browsing and opening files.
+
+In git repos, ignored files are hidden, so empty folders don't show up either.
+Each repo under the root has its own ignore rules and status, read only once it
+is unfolded. ~+~ marks what is
+new to git and ~~~ what has changed. The colours copy what my gruvbox fork did
+to Treemacs.
 
 #+begin_src emacs-lisp
-(use-package treemacs
-  :disabled t
-  :defer t
+(defface md/tree-root '((t :foreground "#ebdbb2" :background "#282828" :height 0.8))
+  "Face for the root line of the project tree."
+  :group 'tools)
+(defface md/tree-directory '((t :foreground "#8ec07c" :height 0.8))
+  "Face for folders in the project tree."
+  :group 'tools)
+(defface md/tree-file '((t :height 0.8))
+  "Face for unchanged files in the project tree."
+  :group 'tools)
+(defface md/tree-changed '((t :foreground "#458588" :weight bold :height 0.8))
+  "Face for the mark on files and folders with changes."
+  :group 'tools)
+(defface md/tree-added '((t :foreground "#98971a" :weight bold :height 0.8))
+  "Face for the mark on files and folders that are new to git."
+  :group 'tools)
+(defface md/tree-ellipsis '((t :foreground "#a89984" :height 0.8))
+  "Face for the ellipsis that marks a collapsed folder."
+  :group 'tools)
+
+(defface md/tree-guide '((t :foreground "#665c54" :height 0.8))
+  "Face for the lines that join a folder to its contents."
+  :group 'tools)
+
+(defconst md/tree-buffer-name "*md-tree*")
+(defvar md/tree-limit 500
+  "Most entries to list for one folder, or to unfold in one go.")
+(defconst md/tree-width 35 "Width of the project tree window.")
+(defvar md/tree-unfolded (make-hash-table :test 'equal)
+  "Table of the folders that are unfolded, by absolute name.")
+(defvar-local md/tree-root nil)
+;; All keyed by absolute name, with a trailing slash on folders, and rebuilt on
+;; each refresh
+(defvar-local md/tree-listing nil "Map of folder to names, from git.")
+(defvar-local md/tree-marks nil "Map of file or folder to `added' or `changed'.")
+(defvar-local md/tree-loaded nil "What has been read from git so far.")
+
+(define-derived-mode md/tree-mode special-mode "Tree"
+  "Major mode for the project tree."
+  (setq truncate-lines t
+        left-margin-width 0)
+  (setq-local global-hl-line-mode nil))
+
+(defun md/tree-git (&rest args)
+  "Run git ARGS in `default-directory'. Return NUL-separated output, or nil."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (when (eql 0 (apply #'process-file "git" nil '(t nil) nil
+                              ;; Don't make a commit elsewhere fail on index.lock
+                              "--no-optional-locks" args))
+        (split-string (buffer-string) "\0" t)))))
+
+(defmacro md/tree-once (key &rest body)
+  "Run BODY unless it has already run for KEY since the last refresh."
+  (declare (indent 1))
+  `(unless (gethash ,key md/tree-loaded)
+     (puthash ,key t md/tree-loaded)
+     ,@body))
+
+(defun md/tree-load-status (dir)
+  "Mark the changes that git reports under DIR."
+  (md/tree-once (cons 'status dir)
+    (when-let* ((default-directory dir)
+                (prefix (md/tree-git "rev-parse" "--show-prefix")))
+      ;; rev-parse output ends with a newline, not a NUL
+      (setq prefix (string-trim-right (car prefix) "\n"))
+      (let ((committed (make-hash-table :test 'equal)))
+        (when (md/tree-git "rev-parse" "--verify" "HEAD")
+          (puthash dir t committed)
+          (dolist (name (md/tree-git "ls-tree" "-r" "-d" "-z" "--name-only" "HEAD"))
+            (puthash (concat dir name "/") t committed)))
+        (dolist (entry (md/tree-git "status" "--porcelain" "-z" "--no-renames"
+                                    "--untracked-files=all" "--" "."))
+          (let ((path (concat dir (string-remove-prefix prefix (substring entry 3)))))
+            (puthash path (if (memq (aref entry 0) '(?? ?A)) 'added 'changed)
+                     md/tree-marks)
+            (while (and (setq path (file-name-directory (directory-file-name path)))
+                        (string-prefix-p dir path))
+              (puthash path (if (gethash path committed) 'changed 'added)
+                       md/tree-marks))))))))
+
+(defun md/tree-load-listing (dir)
+  "Read the files that git doesn't ignore under DIR."
+  (md/tree-once (cons 'listing dir)
+    (let ((default-directory dir)
+          (seen (make-hash-table :test 'equal)))
+      ;; Record that git answers for DIR, even if it has nothing to list, so
+      ;; that ignored files aren't read from disk. A folder that is itself
+      ;; ignored is read from disk, or it would look empty.
+      (when (and (md/tree-git "rev-parse" "--is-inside-work-tree")
+                 (not (md/tree-git "check-ignore" ".")))
+        (puthash dir (gethash dir md/tree-listing) md/tree-listing))
+      (dolist (path (md/tree-git "ls-files" "-z" "--cached" "--others" "--exclude-standard"))
+        (let ((parent dir))
+          (dolist (name (split-string path "/" t))
+            (let ((child (concat parent name)))
+              (unless (gethash child seen)
+                (puthash child t seen)
+                (push name (gethash parent md/tree-listing)))
+              (setq parent (concat child "/")))))))))
+
+(defun md/tree-repo-p (dir)
+  "Return non-nil if DIR is the top of a git repo."
+  (file-exists-p (expand-file-name ".git" dir)))
+
+(defun md/tree-children (dir)
+  "Return (NAME . DIRECTORY-P) for DIR. Folders come first."
+  (when (or (equal dir md/tree-root) (md/tree-repo-p dir))
+    (md/tree-load-status dir)
+    (md/tree-load-listing dir))
+  (let ((names (gethash dir md/tree-listing 'disk)))
+    (when (eq names 'disk)
+      (setq names (and (file-accessible-directory-p dir)
+                       (seq-difference (directory-files dir) '("." ".." ".git")))))
+    (sort (delq nil (mapcar (lambda (name)
+                              (let ((path (concat dir name)))
+                                ;; git still lists deleted files
+                                (when (or (file-exists-p path) (file-symlink-p path))
+                                  (cons name (file-directory-p path)))))
+                            names))
+          (lambda (a b)
+            (if (eq (cdr a) (cdr b))
+                (string-lessp (downcase (car a)) (downcase (car b)))
+              (cdr a))))))
+
+(defun md/tree-insert (dir &optional guides)
+  "Insert the contents of DIR.
+GUIDES is the lines to draw for the folders above, or nil at the top level."
+  (let* ((children (md/tree-children dir))
+         (more (max 0 (- (length children) md/tree-limit))))
+    (cl-loop
+     for ((name . directory-p) . rest) on (seq-take children md/tree-limit)
+     for last = (not (or rest (> more 0)))
+     for path = (concat dir name (and directory-p "/"))
+     for open = (and directory-p (gethash path md/tree-unfolded))
+     do
+     ;; Read an unfolded repo's status before drawing its own line. A folded
+     ;; repo isn't read at all, as that is slow with many of them.
+     (when (and open (md/tree-repo-p path))
+       (md/tree-load-status path))
+     (insert (propertize (concat guides (and guides (if last "└ " "├ ")))
+                         'face 'md/tree-guide)
+             (propertize name
+                         'face (if directory-p 'md/tree-directory 'md/tree-file)
+                         'mouse-face 'highlight)
+             (pcase (or (gethash path md/tree-marks)
+                        ;; git names a submodule without a slash
+                        (gethash (directory-file-name path) md/tree-marks))
+               ('added (propertize " +" 'face 'md/tree-added))
+               ('changed (propertize " ~" 'face 'md/tree-changed))
+               (_ ""))
+             (if (and directory-p (not open))
+                 (propertize " …" 'face 'md/tree-ellipsis)
+               "")
+             ;; The newline is small too, so it doesn't make the line any taller
+             (propertize "\n" 'face 'md/tree-guide))
+     (put-text-property (line-beginning-position 0) (point) 'md/tree-path path)
+     (when open
+       ;; The top level has no lines, so its folders start them off
+       (md/tree-insert path (if (equal dir md/tree-root)
+                                ""
+                              (concat guides (if last "  " "│ "))))))
+    (when (> more 0)
+      (insert (propertize (concat guides (and guides "└ ")) 'face 'md/tree-guide)
+              (propertize (format "… and %d more\n" more) 'face 'md/tree-ellipsis)))))
+
+(defun md/tree-goto (path)
+  "Move point to the line for PATH. Return non-nil if it is shown."
+  (goto-char (point-min))
+  (when-let* ((match (and path (text-property-search-forward 'md/tree-path path #'equal))))
+    (goto-char (prop-match-beginning match))
+    (dolist (window (get-buffer-window-list nil nil t))
+      (set-window-point window (point)))
+    t))
+
+(defun md/tree-title ()
+  "Return the root's name, cut from the left to fit the window."
+  (let ((name (abbreviate-file-name (directory-file-name md/tree-root)))
+        ;; Graphical frames fit more, as the face is smaller
+        (width (1- (if (display-graphic-p) (floor md/tree-width 0.8) md/tree-width))))
+    (if (> (length name) width)
+        (concat "…" (substring name (- (length name) width -1)))
+      name)))
+
+(defun md/tree-render ()
+  "Redraw the tree, keeping point on the same entry."
+  (let* ((window (get-buffer-window nil t))
+         ;; A window that isn't selected has its own point
+         (path (get-text-property (if window (window-point window) (point))
+                                  'md/tree-path))
+         (line (line-number-at-pos (and window (window-point window))))
+         (start (and window (window-start window)))
+         (inhibit-read-only t))
+    (erase-buffer)
+    (insert (propertize (md/tree-title) 'face 'md/tree-root) "\n")
+    (md/tree-insert md/tree-root)
+    (unless (md/tree-goto path)
+      (goto-char (point-min))
+      (forward-line (1- line)))
+    (when window
+      (set-window-start window (min start (point-max)) t)
+      (set-window-point window (point)))))
+
+(defun md/tree-refresh ()
+  "Re-read the files and redraw the tree."
+  (interactive)
+  (when-let* ((buffer (get-buffer md/tree-buffer-name)))
+    (with-current-buffer buffer
+      (unless (file-accessible-directory-p md/tree-root)
+        (message "%s has gone, showing its parent" md/tree-root)
+        (while (not (file-accessible-directory-p md/tree-root))
+          (setq md/tree-root (file-name-directory (directory-file-name md/tree-root))))
+        (setq default-directory md/tree-root))
+      (setq md/tree-listing (make-hash-table :test 'equal)
+            md/tree-marks (make-hash-table :test 'equal)
+            md/tree-loaded (make-hash-table :test 'equal))
+      (md/tree-render))))
+
+(defun md/tree-after-save ()
+  "Refresh a visible tree when a file under its root is saved."
+  (when-let* ((buffer (get-buffer md/tree-buffer-name))
+              ((get-buffer-window buffer t))
+              ((file-in-directory-p buffer-file-name (buffer-local-value 'md/tree-root buffer))))
+    (md/tree-refresh)))
+
+(add-hook 'after-save-hook #'md/tree-after-save)
+
+(defun md/tree-current-root ()
+  "Return the current project root, or else the current directory."
+  (file-name-as-directory
+   (expand-file-name
+    (if-let* ((project (project-current)))
+        (project-root project)
+      default-directory))))
+
+(defun md/tree-set-root (root)
+  "Show ROOT in the current tree buffer."
+  (setq md/tree-root root
+        default-directory root)
+  (md/tree-refresh))
+
+(defun md/tree-show (root)
+  "Show the tree for ROOT in a side window and select it."
+  (let ((buffer (get-buffer-create md/tree-buffer-name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'md/tree-mode)
+        (md/tree-mode))
+      (md/tree-set-root root))
+    (select-window
+     (display-buffer-in-side-window
+      buffer `((side . left)
+               (window-width . ,md/tree-width)
+               (window-parameters (no-delete-other-windows . t)))))))
+
+(defun md/tree ()
+  "Show the tree for the current project.
+Close it instead if it is selected, or already shows that project."
+  (interactive)
+  (if (derived-mode-p 'md/tree-mode)
+      (delete-window)
+    (let* ((root (md/tree-current-root))
+           (buffer (get-buffer md/tree-buffer-name))
+           (window (and buffer (get-buffer-window buffer))))
+      (if (and window (equal root (buffer-local-value 'md/tree-root buffer)))
+          (delete-window window)
+        (md/tree-show root)))))
+
+(defun md/tree-root-down ()
+  "Make the folder at point the root."
+  (interactive)
+  (let ((path (get-text-property (point) 'md/tree-path)))
+    (if (not (and path (directory-name-p path)))
+        (message "Not a folder")
+      (md/tree-set-root path)
+      (goto-char (point-min)))))
+
+(defun md/tree-root-up ()
+  "Make the parent of the root the new root."
+  (interactive)
+  (let ((old md/tree-root)
+        (parent (file-name-directory (directory-file-name md/tree-root))))
+    (unless (equal old parent)
+      (puthash old t md/tree-unfolded)
+      (md/tree-set-root parent)
+      (md/tree-goto old))))
+
+(defun md/tree-reveal ()
+  "Show the tree with the current file revealed."
+  (interactive)
+  (let* ((file (or buffer-file-name (user-error "No file is being visited")))
+         (root (md/tree-current-root))
+         (path (file-relative-name file root)))
+    (when (string-prefix-p "../" path)
+      (setq path (file-relative-name (file-truename file) (file-truename root))))
+    (md/tree-show root)
+    (let ((dir root))
+      (dolist (name (butlast (split-string path "/")))
+        (setq dir (concat dir name "/"))
+        (puthash dir t md/tree-unfolded)))
+    (md/tree-render)
+    (unless (md/tree-goto (concat root path))
+      (message "%s is not shown in the tree" path))))
+
+(defun md/tree-main-window ()
+  "Return the most recently used window that isn't a side window, or nil."
+  (car (sort (seq-remove (lambda (w) (window-parameter w 'window-side))
+                         (window-list nil 'never))
+             (lambda (a b) (> (window-use-time a) (window-use-time b))))))
+
+(defun md/tree-open ()
+  "Expand or collapse the folder at point, or open the file at point."
+  (interactive)
+  (when-let* ((path (get-text-property (point) 'md/tree-path)))
+    (if (directory-name-p path)
+        (progn
+          (if (gethash path md/tree-unfolded)
+              (remhash path md/tree-unfolded)
+            (puthash path t md/tree-unfolded))
+          (md/tree-render))
+      (let ((window (md/tree-main-window)))
+        (if (not window)
+            (find-file-other-window path)
+          (select-window window)
+          (find-file path))))))
+
+(defun md/tree-peek ()
+  "Like `md/tree-open', but stay in the tree when opening a file."
+  (interactive)
+  (let ((tree (selected-window)))
+    (md/tree-open)
+    (select-window tree)))
+
+(defun md/tree-subfolders (dir)
+  "Return the folders listed directly in DIR."
+  (cl-loop for (name . directory-p) in (seq-take (md/tree-children dir) md/tree-limit)
+           when directory-p collect (concat dir name "/")))
+
+(defun md/tree-fold-under (dir)
+  "Fold every folder below DIR."
+  (dolist (path (hash-table-keys md/tree-unfolded))
+    (when (and (string-prefix-p dir path) (not (equal dir path)))
+      (remhash path md/tree-unfolded))))
+
+(defun md/tree-unfold-all (dir)
+  "Unfold the folders below DIR, a level at a time, up to `md/tree-limit' entries.
+Return non-nil if any more were unfolded."
+  (let ((count (length (md/tree-children dir)))
+        (queue (md/tree-subfolders dir))
+        changed skipped)
+    (while queue
+      (let ((path (pop queue))
+            size)
+        (cond
+         ;; Following links could show things twice, or never end
+         ((file-symlink-p (directory-file-name path)))
+         ;; Reading a repo is slow, so read no more once something hasn't fitted
+         ((and skipped (md/tree-repo-p path)))
+         ((> (+ count (setq size (length (md/tree-children path)))) md/tree-limit)
+          (setq skipped t))
+         (t (unless (gethash path md/tree-unfolded)
+              (puthash path t md/tree-unfolded)
+              (setq changed t))
+            (setq count (+ count size)
+                  queue (append queue (md/tree-subfolders path)))))))
+    (when skipped
+      (message "Left some folders folded, to stay under %d entries" md/tree-limit))
+    changed))
+
+(defun md/tree-cycle-under (dir)
+  "Step DIR from showing its contents, to everything, to folded folders.
+Return nil once there is nothing further to unfold."
+  (and (seq-every-p (lambda (path) (not (gethash path md/tree-unfolded)))
+                    (md/tree-subfolders dir))
+       (md/tree-unfold-all dir)))
+
+(defun md/tree-tab ()
+  "Cycle the folder at point, or show the file at point without leaving the tree.
+A folder goes from folded, to its contents, to everything under it."
+  (interactive)
+  (when-let* ((path (get-text-property (point) 'md/tree-path)))
+    (if (not (directory-name-p path))
+        (md/tree-peek)
+      (cond ((not (gethash path md/tree-unfolded))
+             (md/tree-fold-under path)
+             (puthash path t md/tree-unfolded))
+            ((not (md/tree-cycle-under path))
+             (md/tree-fold-under path)
+             (remhash path md/tree-unfolded)))
+      (md/tree-render))))
+
+(defun md/tree-shift-tab ()
+  "Cycle the whole tree: all folded, one level unfolded, then everything."
+  (interactive)
+  (let ((folders (md/tree-subfolders md/tree-root)))
+    (cond ((seq-every-p (lambda (path) (not (gethash path md/tree-unfolded))) folders)
+           (md/tree-fold-under md/tree-root)
+           (dolist (path folders)
+             (puthash path t md/tree-unfolded)))
+          ;; Unfold everything if only the first level is open
+          ((not (and (seq-every-p (lambda (path)
+                                    ;; Don't read folded folders just to check them
+                                    (or (not (gethash path md/tree-unfolded))
+                                        (seq-every-p (lambda (sub) (not (gethash sub md/tree-unfolded)))
+                                                     (md/tree-subfolders path))))
+                                  folders)
+                     (md/tree-unfold-all md/tree-root)))
+           (md/tree-fold-under md/tree-root)))
+    (md/tree-render)))
+
+(defun md/tree-next-folder (&optional backward)
+  "Move to the next folder line, or the previous one if BACKWARD."
+  (interactive)
+  (let ((start (point))
+        (step (if backward -1 1))
+        found)
+    (while (and (not found) (zerop (forward-line step)) (not (eobp)))
+      (let ((path (get-text-property (point) 'md/tree-path)))
+        (setq found (and path (directory-name-p path)))))
+    (unless found
+      (goto-char start))))
+
+(defun md/tree-previous-folder ()
+  "Move to the previous folder line."
+  (interactive)
+  (md/tree-next-folder t))
+
+(defun md/tree-click (event)
+  "Open the entry clicked on in EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (md/tree-open))
+
+;; The terminal theme was applied before these faces existed
+(md/terminal-theme-overrides)
+
+(use-package emacs
   :init
-  (defun md/treemacs-mode-hook ()
-    ;; Treemacs seems to use this by default, and I can't see a way to disable it via variables.
-    (hl-line-mode -1)
-    ;; Don't follow current buffers
-    (treemacs-follow-mode -1))
-
-  (defun md/treemacs ()
-    "Setup some variables before running treemacs"
-    (interactive)
-    ;; Reduce the margin width to make better use of space.
-    (let ((left-margin-width 0))
-      (call-interactively 'treemacs)))
-
-  (defun md/treemacs-current-project ()
-    (interactive)
-    (call-interactively #'treemacs-add-and-display-current-project)
-    (call-interactively #'treemacs-collapse-other-projects))
-
-  :hook ((treemacs-mode . md/treemacs-mode-hook))
-
-  :custom
-  (treemacs-no-png-images t "Don't use icons, too noisy")
-  (treemacs-indentation 1 "Tree can get deep so use minimum indent")
-  (treemacs-space-between-root-nodes nil "Don't show newlines between projects")
-
-  :config
-  ;; Override the fallback icons. I ignore the :icon value here as I'm not using png icons.
-  (treemacs-modify-theme "Default"
-    :config
-    (progn
-      (treemacs-create-icon :icon "" :fallback "  " :extensions '(tag-leaf))
-      (treemacs-create-icon :icon "" :fallback "  " :extensions '(tag-open))
-      (treemacs-create-icon :icon "" :fallback "+ " :extensions '(tag-closed))))
-
+  (evil-set-initial-state 'md/tree-mode 'normal)
   :md/bind ((:map (md/leader-map)
-                  ("T" . md/treemacs)
-                  ("jT" . md/treemacs-current-project))
-            (:map (treemacs-mode-map . normal)
-                  ("l" . treemacs-TAB-action)
-                  ("h" . treemacs-TAB-action)
-                  ("r" . treemacs-refresh)
-                  ("M-k" . treemacs-move-project-up)
-                  ("M-j" . treemacs-move-project-down))))
+                  ("T" . md/tree)
+                  ("jT" . md/tree-reveal))
+            (:map (md/tree-mode-map . normal)
+                  ("RET" . md/tree-open)
+                  ("L" . md/tree-root-down)
+                  ("H" . md/tree-root-up)
+                  ("TAB" . md/tree-tab)
+                  ("<tab>" . md/tree-tab)
+                  ("<backtab>" . md/tree-shift-tab)
+                  ("S-<tab>" . md/tree-shift-tab)
+                  ("<mouse-1>" . md/tree-click)
+                  ("R" . md/tree-refresh)
+                  ("gj" . md/tree-next-folder)
+                  ("gk" . md/tree-previous-folder)
+                  ("q" . quit-window))))
 #+end_src
 
 * [[https://magit.vc/][Magit]]
