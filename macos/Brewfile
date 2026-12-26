@@ -2,7 +2,6 @@ cask_args appdir: '/Applications', require_sha: 'true'
 
 # Taps
 tap 'd12frosted/emacs-plus' || true
-tap 'hashicorp/tap' || true
 
 # Tools
 brew 'bash'
@@ -43,7 +42,6 @@ brew 'sbcl'
 brew 'shellcheck'
 brew 'telnet'
 brew 'terminal-notifier'
-brew 'hashicorp/tap/terraform'
 brew 'tig'
 brew 'tokei'
 brew 'tmux'
