@@ -42,7 +42,7 @@
  ("treesit-fold" . "cc1003b730a3167b972cc8400dffe19be7988fc7")
  ("ts.el" . "552936017cfdec89f7fc20c254ae6b37c3f22c5b")
  ("undo-tree" . "d8f72bbe7d3c3a2808986febd3bb1a46d4da7f51")
- ("vertico" . "561c24076a86f38d1771b8eeac052d316d2c5572")
+ ("vertico" . "9ab32eb91b55a07ab5c72d53578f3970a265fe95")
  ("web-mode" . "ce24723eb900c455b488d224910519bd36af580a")
  ("with-editor" . "c4629bb44e54eb24fa3cd8b99779d7cb8f14d868")
  ("xclip" . "9ab22517f3f2044e1c8c19be263da9803fbca26a")
