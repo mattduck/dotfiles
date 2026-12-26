@@ -4,12 +4,6 @@ function ,dotfiles-reload {
     bind -f "$DOTFILES/inputrc.symlink"
 }
 
-# Use fzf to cd into a fasd directory.
-function ,cd {
-    local dir
-    dir=$(fasd -dRl | fzf-tmux --header=",cd" --exact --query="$1" --preview="ls {}") && cd "${dir}" || return 1
-}
-
 # Show env
 function ,env {
     env | sort | fzf --exact | tee /dev/tty | pbcopy

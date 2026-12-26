@@ -61,7 +61,6 @@ if [ $(command -v bat) ]; then
     export MANPAGER="sh -c 'col -bx | bat -l man -p'"
     if [ -z "${CLAUDECODE:-}" ]; then
         alias cat='bat'
-        alias batg='BAT_STYLE=grid,header,changes,numbers batgrep -p'
     fi
 fi
 

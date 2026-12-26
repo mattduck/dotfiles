@@ -9,7 +9,6 @@ tap 'homebrew/cask-fonts' || true
 brew 'bash'
 brew 'bash-completion@2'
 brew 'bat'
-brew 'bat-extras'
 brew 'cmake'  # For Emacs' vterm
 brew 'coreutils'
 brew 'docker'
