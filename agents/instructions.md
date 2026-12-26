@@ -6,3 +6,6 @@
   sort chronologically.
 - `.agent-plans/` is in my global gitignore. Don't commit plan files
   unless I ask; when I do, use `git add -f`.
+- If the project already has an obvious plans directory other than
+  `.agent-plans/`, use that instead, and follow any existing conventions
+  or patterns in that project for committing plans.
