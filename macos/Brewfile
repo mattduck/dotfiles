@@ -2,42 +2,54 @@ cask_args appdir: '/Applications', require_sha: 'true'
 
 # Taps
 tap 'd12frosted/emacs-plus' || true
-tap 'neovim/neovim' || true
-tap 'homebrew/cask-fonts' || true
+tap 'hashicorp/tap' || true
 
 # Tools
 brew 'bash'
 brew 'bash-completion@2'
 brew 'bat'
-brew 'cmake'  # For Emacs' vterm
 brew 'coreutils'
-brew 'docker'
 cask 'emacs-plus-app'
 brew 'eza'  # ls alternative, swapped from exa which is now unmaintained
 brew 'fd'
 brew 'fzf'
 brew 'gawk'
 brew 'gcc'
+brew 'gh'
 brew 'git'
 brew 'git-open'
 brew 'git-delta'
+brew 'gnu-sed'
+brew 'gnupg'
 brew 'go'
 brew 'graphviz'  # Provides dot etc.
 brew 'htop'
 brew 'imagemagick'
 brew 'jq'
 brew 'libgccjit'  # For Emacs native compilation
-brew 'libtool'  # For Emacs' vterm
+brew 'exiftool'
+brew 'libtool'
+brew 'make'
 brew 'mise'  # Manages node and global npm tools
 brew 'ncdu'
 brew 'neovim'
+brew 'overmind'  # Runs Procfiles
+brew 'parallel'
+brew 'pkgconf'
+brew 'postgresql@19', link: true  # link: it's keg-only, so psql isn't on PATH otherwise
+brew 'redis'
 brew 'ripgrep'
 brew 'sbcl'
+brew 'shellcheck'
+brew 'telnet'
+brew 'terminal-notifier'
+brew 'hashicorp/tap/terraform'
 brew 'tig'
 brew 'tokei'
-brew 'tmux', args: ["HEAD"]  # From head to get terminal links working, no release cut since 3.3a in June 2022
+brew 'tmux'
 brew 'tree'
 brew 'uv'  # Manages python versions, venvs and tools
+brew 'vhs'  # Scripted terminal recordings
 brew 'wget'
 brew 'zoxide'
 
@@ -45,15 +57,13 @@ brew 'zoxide'
 uv "pyright[nodejs]"  # nodejs extra: pyright carries its own node
 uv "ranger-fm"
 
-# [2023-05-27 Sat] Actually need to manually pin this at 2.4.0
-# for now - see https://www.reddit.com/r/emacs/comments/137r7j7/gnupg_241_encryption_issues_with_emacs_orgmode/
-#brew 'gnupg'
-
 # Fonts
 cask 'font-inconsolata'
 cask 'font-input'
 cask 'font-iosevka'
 
 # MacOS applications
+cask 'ghostty'
+cask 'ngrok'
 cask 'spotify', args: {require_sha: false}
 cask 'mactex', args: {require_sha: false}
