@@ -3378,6 +3378,8 @@ Can be re-evaluated and re-called to update faces interactively."
     (md/terminal-theme-set 'md/tree-directory :foreground "cyan")
     (md/terminal-theme-set 'md/tree-ellipsis :foreground "brightblack")
     (md/terminal-theme-set 'md/tree-guide :foreground "brightblack")
+    (md/terminal-theme-set 'md/tree-symbol :foreground "white")
+    (md/terminal-theme-set 'md/tree-kind :foreground "brightblack")
     (md/terminal-theme-set 'md/tree-changed :foreground "blue")
     (md/terminal-theme-set 'md/tree-added :foreground "green")
 
@@ -3743,7 +3745,8 @@ Restores the cursor as close as possible to the ORIGINAL-POINT."
 
 A small stand-in for Treemacs. It shows one root in a left side window: the
 current project to start with, or else the current directory. ~L~ and ~H~ move
-the root down or up. It is only for browsing and opening files.
+the root down or up. It is only for browsing and opening files. Files unfold to
+show their symbols, from ~imenu~.
 
 In git repos, ignored files are hidden, so empty folders don't show up either.
 Each repo under the root has its own ignore rules and status, read only once it
@@ -3771,6 +3774,12 @@ to Treemacs.
   "Face for the ellipsis that marks a collapsed folder."
   :group 'tools)
 
+(defface md/tree-symbol '((t :foreground "#d5c4a1" :height 0.8))
+  "Face for a symbol inside a file."
+  :group 'tools)
+(defface md/tree-kind '((t :foreground "#928374" :height 0.8))
+  "Face for the word saying what kind of symbol this is."
+  :group 'tools)
 (defface md/tree-guide '((t :foreground "#665c54" :height 0.8))
   "Face for the lines that join a folder to its contents."
   :group 'tools)
@@ -3780,13 +3789,19 @@ to Treemacs.
   "Most entries to list for one folder, or to unfold in one go.")
 (defconst md/tree-width 35 "Width of the project tree window.")
 (defvar md/tree-unfolded (make-hash-table :test 'equal)
-  "Table of the folders that are unfolded, by absolute name.")
+  "Table of what is unfolded.
+Folders and files are keyed by absolute name, and symbols by a list of the file
+name followed by the names of the symbol and those around it.")
+(defvar org-imenu-depth)
+(defvar org-imenu-markers)
 (defvar-local md/tree-root nil)
 ;; All keyed by absolute name, with a trailing slash on folders, and rebuilt on
 ;; each refresh
 (defvar-local md/tree-listing nil "Map of folder to names, from git.")
 (defvar-local md/tree-marks nil "Map of file or folder to `added' or `changed'.")
 (defvar-local md/tree-loaded nil "What has been read from git so far.")
+(defvar md/tree-symbol-cache (make-hash-table :test 'equal)
+  "Map of file to (STAMP . SYMBOLS), where STAMP changes when the file does.")
 
 (define-derived-mode md/tree-mode special-mode "Tree"
   "Major mode for the project tree."
@@ -3876,6 +3891,219 @@ to Treemacs.
                 (string-lessp (downcase (car a)) (downcase (car b)))
               (cdr a))))))
 
+(defun md/tree-symbol-kind (name position group)
+  "Return (KIND . NAME) for the symbol NAME at POSITION.
+KIND is the word the language declares it with, such as defun or func, or nil.
+GROUP is what `imenu' filed it under, if anything."
+  (cond
+   ((derived-mode-p 'org-mode 'markdown-mode) (cons nil name))
+   ;; The Python labels already start with it
+   ((string-match "\\`\\(class\\|def\\|async def\\): " name)
+    (cons (match-string 1 name) (substring name (match-end 0))))
+   ;; Go says type for these, which tells you less
+   ((member group '("Struct" "Interface")) (cons (downcase group) name))
+   (t (let ((word (save-excursion
+                    (goto-char position)
+                    (beginning-of-line)
+                    (and (looking-at (concat "[ \t(]*"
+                                             ;; Modifiers that come before the keyword
+                                             "\\(?:\\(?:export\\|default\\|public\\|private\\|protected"
+                                             "\\|static\\|abstract\\|final\\|pub\\|async\\)[ \t]+\\)*"
+                                             ;; Only words known to declare something, as C
+                                             ;; and others start with a type
+                                             "\\(\\(?:cl-\\)?def[[:alnum:]*-]*\\|define-[[:alnum:]-]+\\|ert-deftest"
+                                             "\\|use-package\\|func\\|function\\|fn\\|class\\|type\\|struct\\|interface"
+                                             "\\|enum\\|union\\|typedef\\|const\\|var\\|let\\|trait\\|impl\\|mod"
+                                             "\\|module\\|namespace\\)[ \t]"))
+                         (match-string-no-properties 1)))))
+        (cons (cond ((and word (not (equal word name))) word)
+                    (group (downcase (string-remove-suffix "s" group))))
+              name)))))
+
+(defun md/tree-symbol (name position children group)
+  "Return the entry for a symbol. Its kind is kept as a property of NAME."
+  (pcase-let ((`(,kind . ,short) (md/tree-symbol-kind
+                                  (substring-no-properties name) position group)))
+    (cons (if kind (propertize short 'md/tree-kind kind) short)
+          (cons position children))))
+
+(defconst md/tree-kind-groups
+  (concat "\\`\\(?:Functions?\\|Methods?\\|Structs?\\|Interfaces?\\|Types?\\|Alias\\|Class\\(?:es\\)?"
+          "\\|Enums?\\|Unions?\\|Variables?\\|Typedefs?\\|Modules?\\|Impl\\|Fn\\|Constants?"
+          "\\|Macros?\\|Packages\\|Defines\\|Traits?\\|Namespaces?\\)\\'")
+  "Names that `imenu' gives to groups of one kind of symbol.")
+
+(defun md/tree-normalise-symbols (index &optional group)
+  "Turn the `imenu' INDEX into a list of (NAME POSITION . CHILDREN), in file order.
+Groups that only sort symbols by kind, such as Function, are flattened.
+GROUP is the one INDEX was found in."
+  (let (symbols)
+    (dolist (entry index)
+      (let ((name (car entry)))
+        (if (imenu--subalist-p entry)
+            ;; A symbol with others inside names its own position in an entry
+            ;; called ".", " " or "*class definition*", or in Org, on its name
+            (let* ((self (seq-find (lambda (child)
+                                     (string-match-p "\\`\\(?:\\.\\| \\|\\*.*definition\\*\\)\\'"
+                                                     (car child)))
+                                   (cdr entry)))
+                   (position (if self (cdr self)
+                               (get-text-property 0 'org-imenu-marker name)))
+                   (children (md/tree-normalise-symbols
+                              (remq self (cdr entry))
+                              (and (not position)
+                                   (let ((case-fold-search nil))
+                                     (string-match-p md/tree-kind-groups name))
+                                   name))))
+              (cond
+               (position
+                (push (md/tree-symbol name
+                                      (if (markerp position) (marker-position position) position)
+                                      children nil)
+                      symbols))
+               ((let ((case-fold-search nil))
+                  (string-match-p md/tree-kind-groups name))
+                (setq symbols (append children symbols)))
+               ;; Anything else holds its contents, and starts where they do
+               (children
+                (push (cons (substring-no-properties name)
+                            (cons (cadar children) children))
+                      symbols))))
+          (let ((position (if (consp (cdr entry)) (cadr entry) (cdr entry))))
+            (cond ((markerp position) (setq position (marker-position position)))
+                  ((overlayp position) (setq position (overlay-start position))))
+            ;; Negative positions are menu commands, such as rescan
+            (when (and (integerp position) (> position 0))
+              (push (md/tree-symbol name position nil group) symbols))))))
+    ;; Org also lists a heading that has others under it as one without
+    (let ((parents (mapcar #'cadr (seq-filter #'cddr symbols))))
+      (setq symbols (seq-remove (lambda (symbol)
+                                  (and (not (cddr symbol)) (memq (cadr symbol) parents)))
+                                symbols)))
+    (sort symbols (lambda (a b) (< (cadr a) (cadr b))))))
+
+(declare-function org-imenu-get-tree "org")
+
+(defun md/tree-number-symbols (symbols)
+  "Tell apart SYMBOLS that share a name, as they are looked up by it.
+The name gains a number, and keeps what to show as a property."
+  (let ((seen (make-hash-table :test 'equal)))
+    (dolist (symbol symbols symbols)
+      (let* ((name (car symbol))
+             (count (puthash name (1+ (gethash name seen 0)) seen)))
+        (when (> count 1)
+          (setcar symbol (propertize (format "%s\0%d" name count)
+                                     'md/tree-kind (get-text-property 0 'md/tree-kind name)
+                                     'md/tree-label (substring-no-properties name))))
+        (md/tree-number-symbols (cddr symbol))))))
+
+(defun md/tree-imenu ()
+  "Return the symbols of the current buffer."
+  (require 'imenu)
+  (let ((org-imenu-depth 9)
+        ;; Org clears the markers it made last time, which other users of
+        ;; imenu, such as consult, may still be holding
+        (org-imenu-markers nil)
+        (imenu-auto-rescan t))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (prog1 (md/tree-number-symbols
+                (md/tree-normalise-symbols
+                 ;; Org only sets this up in some sessions, so ask it directly
+                 (funcall (if (derived-mode-p 'org-mode)
+                              #'org-imenu-get-tree
+                            imenu-create-index-function))))
+          (dolist (marker org-imenu-markers)
+            (set-marker marker nil)))))))
+
+(defun md/tree-binary-p (file)
+  "Return non-nil if FILE looks binary, going by a NUL byte near its start."
+  (and (file-regular-p file)
+       ;; Emacs decrypts these
+       (not (string-match-p "\\.gpg\\'" file))
+       ;; and decompresses these
+       (not (jka-compr-get-compression-info file))
+       (with-temp-buffer
+         (set-buffer-multibyte nil)
+         (insert-file-contents-literally file nil 0 8000)
+         ;; UTF-16 text is full of NULs, but says what it is
+         (and (not (looking-at-p "\376\377\\|\377\376"))
+              (search-forward "\0" nil t)))))
+
+(defun md/tree-read-symbols (file)
+  "Return the symbols in FILE, without leaving it open."
+  (condition-case err
+      (if-let* ((buffer (find-buffer-visiting file)))
+          (with-current-buffer buffer (md/tree-imenu))
+        (when (and (< (or (file-attribute-size (file-attributes (file-truename file))) 0) 2000000)
+                   (not (md/tree-binary-p file)))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (setq default-directory (file-name-directory file)
+                  buffer-file-name file)
+            (unwind-protect
+                ;; Delay the hooks, so that Eglot and the like don't start
+                (let ((enable-local-variables nil))
+                  (delay-mode-hooks (set-auto-mode))
+                  (md/tree-imenu))
+              (set-buffer-modified-p nil)
+              (setq buffer-file-name nil)))))
+    ;; Some files have nothing imenu can list, which isn't worth an error
+    (imenu-unavailable nil)
+    (error (message "Can't read symbols: %s" (error-message-string err))
+           nil)))
+
+(defun md/tree-file-symbols (file)
+  "Return the symbols in FILE, reading them again only if it has changed."
+  (let* ((stamp (if-let* ((buffer (find-buffer-visiting file)))
+                    (list buffer (buffer-chars-modified-tick buffer))
+                  (let ((attributes (file-attributes (file-truename file))))
+                    (list (file-attribute-modification-time attributes)
+                          (file-attribute-size attributes)))))
+         (cached (gethash file md/tree-symbol-cache)))
+    (unless (equal stamp (car cached))
+      (setq cached (cons stamp (md/tree-read-symbols file)))
+      (puthash file cached md/tree-symbol-cache))
+    (cdr cached)))
+
+(defun md/tree-symbols-in (key)
+  "Return the symbols inside KEY, which is a file or a symbol."
+  (let* ((key (ensure-list key))
+         (symbols (md/tree-file-symbols (car key))))
+    (dolist (name (cdr key) symbols)
+      (setq symbols (cddr (assoc name symbols))))))
+
+(defun md/tree-insert-symbols (key guides)
+  "Insert the symbols inside KEY, with GUIDES as the lines for the levels above."
+  (let* ((symbols (md/tree-symbols-in key))
+         (more (max 0 (- (length symbols) md/tree-limit))))
+    (cl-loop
+     for ((name position . children) . rest) on (seq-take symbols md/tree-limit)
+     for last = (not (or rest (> more 0)))
+     for child = (append (ensure-list key) (list name))
+     for open = (and children (gethash child md/tree-unfolded))
+     do
+     (insert (propertize (concat guides (if last "└ " "├ ")) 'face 'md/tree-guide)
+             (if-let* ((kind (get-text-property 0 'md/tree-kind name)))
+                 (propertize (concat kind " ") 'face 'md/tree-kind)
+               "")
+             ;; Not `propertize', which would keep the kind on the name
+             (propertize (substring-no-properties
+                          (or (get-text-property 0 'md/tree-label name) name))
+                         'face 'md/tree-symbol 'mouse-face 'highlight)
+             (if (and children (not open))
+                 (propertize " …" 'face 'md/tree-ellipsis)
+               "")
+             (propertize "\n" 'face 'md/tree-guide))
+     (add-text-properties (line-beginning-position 0) (point)
+                          (list 'md/tree-path child 'md/tree-position position))
+     (when open
+       (md/tree-insert-symbols child (concat guides (if last "  " "│ ")))))
+    (when (> more 0)
+      (insert (propertize (concat guides "└ ") 'face 'md/tree-guide)
+              (propertize (format "… and %d more\n" more) 'face 'md/tree-ellipsis)))))
+
 (defun md/tree-insert (dir &optional guides)
   "Insert the contents of DIR.
 GUIDES is the lines to draw for the folders above, or nil at the top level."
@@ -3885,7 +4113,7 @@ GUIDES is the lines to draw for the folders above, or nil at the top level."
      for ((name . directory-p) . rest) on (seq-take children md/tree-limit)
      for last = (not (or rest (> more 0)))
      for path = (concat dir name (and directory-p "/"))
-     for open = (and directory-p (gethash path md/tree-unfolded))
+     for open = (gethash path md/tree-unfolded)
      do
      ;; Read an unfolded repo's status before drawing its own line. A folded
      ;; repo isn't read at all, as that is slow with many of them.
@@ -3909,10 +4137,13 @@ GUIDES is the lines to draw for the folders above, or nil at the top level."
              (propertize "\n" 'face 'md/tree-guide))
      (put-text-property (line-beginning-position 0) (point) 'md/tree-path path)
      (when open
-       ;; The top level has no lines, so its folders start them off
-       (md/tree-insert path (if (equal dir md/tree-root)
-                                ""
-                              (concat guides (if last "  " "│ "))))))
+       ;; The top level has no lines, so its contents start them off
+       (let ((below (if (equal dir md/tree-root)
+                        ""
+                      (concat guides (if last "  " "│ ")))))
+         (if directory-p
+             (md/tree-insert path below)
+           (md/tree-insert-symbols path below)))))
     (when (> more 0)
       (insert (propertize (concat guides (and guides "└ ")) 'face 'md/tree-guide)
               (propertize (format "… and %d more\n" more) 'face 'md/tree-ellipsis)))))
@@ -4005,8 +4236,28 @@ GUIDES is the lines to draw for the folders above, or nil at the top level."
                (window-width . ,md/tree-width)
                (window-parameters (no-delete-other-windows . t)))))))
 
+(defun md/tree-visited-file ()
+  "Return the file that the current buffer is showing, or nil."
+  (buffer-file-name (or (buffer-base-buffer) (current-buffer))))
+
+(defun md/tree-show-file (root file)
+  "Show the tree for ROOT, with point on FILE if it is given and under ROOT."
+  (let ((path (and file (file-relative-name file root))))
+    (when (and path (string-prefix-p "../" path))
+      (setq path (file-relative-name (file-truename file) (file-truename root))))
+    (md/tree-show root)
+    (goto-char (point-min))
+    (when (and path (not (string-prefix-p "../" path)))
+      (let ((dir root))
+        (dolist (name (butlast (split-string path "/")))
+          (setq dir (concat dir name "/"))
+          (puthash dir t md/tree-unfolded)))
+      (md/tree-render)
+      (unless (md/tree-goto (concat root path))
+        (message "%s is not shown in the tree" path)))))
+
 (defun md/tree ()
-  "Show the tree for the current project.
+  "Show the tree for the current project, on the current file.
 Close it instead if it is selected, or already shows that project."
   (interactive)
   (if (derived-mode-p 'md/tree-mode)
@@ -4016,13 +4267,15 @@ Close it instead if it is selected, or already shows that project."
            (window (and buffer (get-buffer-window buffer))))
       (if (and window (equal root (buffer-local-value 'md/tree-root buffer)))
           (delete-window window)
-        (md/tree-show root)))))
+        ;; Start folded, apart from the way to the current file
+        (clrhash md/tree-unfolded)
+        (md/tree-show-file root (md/tree-visited-file))))))
 
 (defun md/tree-root-down ()
   "Make the folder at point the root."
   (interactive)
   (let ((path (get-text-property (point) 'md/tree-path)))
-    (if (not (and path (directory-name-p path)))
+    (if (not (and (stringp path) (directory-name-p path)))
         (message "Not a folder")
       (md/tree-set-root path)
       (goto-char (point-min)))))
@@ -4038,21 +4291,13 @@ Close it instead if it is selected, or already shows that project."
       (md/tree-goto old))))
 
 (defun md/tree-reveal ()
-  "Show the tree with the current file revealed."
+  "Show the tree with the current file revealed, never closing it."
   (interactive)
-  (let* ((file (or buffer-file-name (user-error "No file is being visited")))
-         (root (md/tree-current-root))
-         (path (file-relative-name file root)))
-    (when (string-prefix-p "../" path)
-      (setq path (file-relative-name (file-truename file) (file-truename root))))
-    (md/tree-show root)
-    (let ((dir root))
-      (dolist (name (butlast (split-string path "/")))
-        (setq dir (concat dir name "/"))
-        (puthash dir t md/tree-unfolded)))
-    (md/tree-render)
-    (unless (md/tree-goto (concat root path))
-      (message "%s is not shown in the tree" path))))
+  (let ((file (or (md/tree-visited-file)
+                  (user-error "No file is being visited"))))
+    (unless (get-buffer-window md/tree-buffer-name)
+      (clrhash md/tree-unfolded))
+    (md/tree-show-file (md/tree-current-root) file)))
 
 (defun md/tree-main-window ()
   "Return the most recently used window that isn't a side window, or nil."
@@ -4060,24 +4305,55 @@ Close it instead if it is selected, or already shows that project."
                          (window-list nil 'never))
              (lambda (a b) (> (window-use-time a) (window-use-time b))))))
 
+(defun md/tree-symbol-position (names)
+  "Return where the symbol found by NAMES now is in the current buffer, or nil."
+  (when-let* ((symbols (ignore-errors (md/tree-imenu))))
+    (let (symbol)
+      (while (and names (setq symbol (assoc (pop names) symbols)))
+        (setq symbols (cddr symbol)))
+      (cadr symbol))))
+
 (defun md/tree-open ()
-  "Expand or collapse the folder at point, or open the file at point."
+  "Expand or collapse the folder at point, or open the file or symbol at point."
   (interactive)
   (when-let* ((path (get-text-property (point) 'md/tree-path)))
-    (if (directory-name-p path)
+    (if (and (stringp path) (directory-name-p path))
         (progn
           (if (gethash path md/tree-unfolded)
               (remhash path md/tree-unfolded)
             (puthash path t md/tree-unfolded))
           (md/tree-render))
-      (let ((window (md/tree-main-window)))
-        (if (not window)
-            (find-file-other-window path)
-          (select-window window)
-          (find-file path))))))
+      (let ((file (car (ensure-list path)))
+            (position (get-text-property (point) 'md/tree-position))
+            (window (md/tree-main-window)))
+        (when (or (find-buffer-visiting file)
+                  (not (md/tree-binary-p file))
+                  (y-or-n-p (format "%s looks binary. Open it? "
+                                    (file-name-nondirectory file))))
+          (if (not window)
+              (find-file-other-window file)
+            (select-window window)
+            (find-file file))
+          (when position
+            ;; The file may have changed since the tree read it
+            (setq position (or (and (consp path)
+                                    (md/tree-symbol-position (cdr path)))
+                               position))
+            (unless (<= (point-min) position (point-max))
+              (widen))
+            (goto-char position)
+            (when (derived-mode-p 'org-mode 'outline-mode)
+              (org-fold-show-context))
+            (dolist (overlay (overlays-at (point)))
+              (when (overlay-get overlay 'invisible)
+                (if-let* ((show (overlay-get overlay 'isearch-open-invisible)))
+                    (funcall show overlay)
+                  (delete-overlay overlay))))
+            ;; Near the top, to show as much of it as possible
+            (recenter 3)))))))
 
 (defun md/tree-peek ()
-  "Like `md/tree-open', but stay in the tree when opening a file."
+  "Open the file or symbol at point, but stay in the tree."
   (interactive)
   (let ((tree (selected-window)))
     (md/tree-open)
@@ -4091,7 +4367,7 @@ Close it instead if it is selected, or already shows that project."
 (defun md/tree-fold-under (dir)
   "Fold every folder below DIR."
   (dolist (path (hash-table-keys md/tree-unfolded))
-    (when (and (string-prefix-p dir path) (not (equal dir path)))
+    (when (and (string-prefix-p dir (car (ensure-list path))) (not (equal dir path)))
       (remhash path md/tree-unfolded))))
 
 (defun md/tree-unfold-all (dir)
@@ -4126,20 +4402,65 @@ Return nil once there is nothing further to unfold."
                     (md/tree-subfolders dir))
        (md/tree-unfold-all dir)))
 
+(defun md/tree-symbol-parents (key)
+  "Return the keys of the symbols directly in KEY that have others inside."
+  (cl-loop for (name _ . children) in (seq-take (md/tree-symbols-in key) md/tree-limit)
+           when children collect (append (ensure-list key) (list name))))
+
+(defun md/tree-fold-symbols (key)
+  "Fold KEY, a file or symbol, and everything inside it."
+  (let ((prefix (ensure-list key)))
+    (dolist (other (hash-table-keys md/tree-unfolded))
+      (when (and (consp other) (equal prefix (seq-take other (length prefix))))
+        (remhash other md/tree-unfolded))))
+  (remhash key md/tree-unfolded))
+
+(defun md/tree-unfold-symbols (key)
+  "Unfold the symbols below KEY, a level at a time, up to `md/tree-limit' entries.
+Return non-nil if any more were unfolded."
+  (let ((count (length (md/tree-symbols-in key)))
+        (queue (md/tree-symbol-parents key))
+        changed)
+    (while queue
+      (let* ((child (pop queue))
+             (size (length (md/tree-symbols-in child))))
+        (when (<= (+ count size) md/tree-limit)
+          (unless (gethash child md/tree-unfolded)
+            (puthash child t md/tree-unfolded)
+            (setq changed t))
+          (setq count (+ count size)
+                queue (append queue (md/tree-symbol-parents child))))))
+    changed))
+
+(defun md/tree-cycle-symbols (key)
+  "Step the file or symbol KEY from folded, to its contents, to everything."
+  (cond ((not (gethash key md/tree-unfolded))
+         (puthash key t md/tree-unfolded))
+        ((not (and (seq-every-p (lambda (child) (not (gethash child md/tree-unfolded)))
+                                (md/tree-symbol-parents key))
+                   (md/tree-unfold-symbols key)))
+         (md/tree-fold-symbols key))))
+
 (defun md/tree-tab ()
-  "Cycle the folder at point, or show the file at point without leaving the tree.
-A folder goes from folded, to its contents, to everything under it."
+  "Cycle the folder, file or symbol at point.
+It goes from folded, to its contents, to everything under it. A file or symbol
+with nothing inside is opened instead, leaving point in the tree."
   (interactive)
   (when-let* ((path (get-text-property (point) 'md/tree-path)))
-    (if (not (directory-name-p path))
-        (md/tree-peek)
+    (cond
+     ((not (and (stringp path) (directory-name-p path)))
+      (if (not (md/tree-symbols-in path))
+          (md/tree-peek)
+        (md/tree-cycle-symbols path)
+        (md/tree-render)))
+     (t
       (cond ((not (gethash path md/tree-unfolded))
              (md/tree-fold-under path)
              (puthash path t md/tree-unfolded))
             ((not (md/tree-cycle-under path))
              (md/tree-fold-under path)
              (remhash path md/tree-unfolded)))
-      (md/tree-render))))
+      (md/tree-render)))))
 
 (defun md/tree-shift-tab ()
   "Cycle the whole tree: all folded, one level unfolded, then everything."
@@ -4168,7 +4489,7 @@ A folder goes from folded, to its contents, to everything under it."
         found)
     (while (and (not found) (zerop (forward-line step)) (not (eobp)))
       (let ((path (get-text-property (point) 'md/tree-path)))
-        (setq found (and path (directory-name-p path)))))
+        (setq found (and (stringp path) (directory-name-p path)))))
     (unless found
       (goto-char start))))
 
